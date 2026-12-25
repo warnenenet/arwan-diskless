@@ -1,0 +1,25 @@
+# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+
+[package]
+name = "arwandiskless-imagemaker"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "arwandiskless-imagemaker"
+path = "src/main.rs"
+
+[dependencies]
+arwandiskless-core = { path = "../arwandiskless-core" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+
+[build-dependencies]
+winres.workspace = true

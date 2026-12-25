@@ -1,0 +1,195 @@
+# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+
+[branding]
+name = "Arwan Diskless"
+author = "Arwan Sihombing"
+copyright = "Copyright (c) 2025 Arwan Sihombing. All rights reserved."
+version = "1.0.0"
+
+[server]
+name = "ArwanDiskless-01"
+listen_ip = "192.168.1.10"
+admin_api_port = 8080
+
+[dhcp]
+mode = "proxy" # "proxy" or "dedicated"
+port = 67
+subnet_mask = "255.255.255.0"
+router = "192.168.1.1"
+pool_start = "192.168.1.50"
+pool_end = "192.168.1.250"
+
+[iscsi]
+port = 3260
+queue_depth = 64
+target_iqn_prefix = "iqn.arwandiskless:"
+
+[gamedisk]
+# Mapping LUN -> huruf drive (path consistency: D: server = D: client)
+[[gamedisk.lun]]
+lun = 1
+physical_disk = '\\.\PhysicalDrive1'
+drive_letter = "D:"
+label = "GameDisk-1"
+mode = "shared_writeback"
+
+[gamesave]
+lun = 10
+physical_disk = '\\.\PhysicalDrive3'
+drive_letter = "S:"
+label = "GameSave"
+mode = "persistent"
+# Struktur 3 lapisan: S:\Shared\, S:\Persist\<MAC>\, S:\SaveSlots\<nama>\
+shared_path = "S:\\Shared"
+persist_path = "S:\\Persist"
+saveslots_path = "S:\\SaveSlots"
+
+[path_redirect]
+# Shared layer (semua client baca-tulis bersama)
+[[path_redirect.shared]]
+source = "C:\\ProgramData\\Epic"
+target = "S:\\Shared\\ProgramData\\Epic"
+
+[[path_redirect.shared]]
+source = "C:\\ProgramData\\Steam"
+target = "S:\\Shared\\ProgramData\\Steam"
+
+[[path_redirect.shared]]
+source = "C:\\ProgramData\\Battle.net"
+target = "S:\\Shared\\ProgramData\\Battle.net"
+
+[[path_redirect.shared]]
+source = "C:\\ProgramData\\Riot Games"
+target = "S:\\Shared\\ProgramData\\Riot Games"
+
+# Per-client layer (isolated per MAC)
+[[path_redirect.per_client]]
+source = "C:\\ProgramData\\Google"
+target = "S:\\Persist\\{MAC}\\ProgramData\\Google"
+
+[[path_redirect.per_client]]
+source = "C:\\Users\\*\\AppData\\Local"
+target = "S:\\Persist\\{MAC}\\AppData\\Local"
+
+[[path_redirect.per_client]]
+source = "C:\\Users\\*\\AppData\\Roaming"
+target = "S:\\Persist\\{MAC}\\AppData\\Roaming"
+
+[[path_redirect.per_client]]
+source = "C:\\Users\\*\\AppData\\LocalLow"
+target = "S:\\Persist\\{MAC}\\AppData\\LocalLow"
+
+ignore = [
+  "C:\\ProgramData\\Microsoft\\Windows\\WER",
+  "C:\\ProgramData\\Package Cache",
+  "C:\\Users\\*\\AppData\\Local\\Temp",
+  "C:\\Users\\*\\AppData\\Local\\Microsoft\\Windows\\INetCache",
+  "C:\\Users\\*\\AppData\\Local\\Microsoft\\Windows\\WebCache",
+]
+
+[registry_paths]
+predefined = [
+  "HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam",
+  "HKLM\\SOFTWARE\\WOW6432Node\\EpicGames",
+  "HKLM\\SOFTWARE\\miHoYo\\Genshin Impact",
+  "HKLM\\SOFTWARE\\WOW6432Node\\Riot Games",
+  "HKLM\\SOFTWARE\\WOW6432Node\\Battle.net",
+]
+monitor_during_install = true
+export_path = "S:\\Persist\\{MAC}\\Registry"
+
+[cache]
+image_cache_mb = 2048
+game_cache_mb = 40960 # global all-in-one GameDisk cache
+writeback_ram_mb_per_client = 512
+writeback_ssd_path = "F:\\ArwanWriteback"
+max_ram_percent = 75
+low_memory_threshold_percent = 10
+
+[cache.ssd_cache]
+enabled = true
+physical_disk = '\\.\PhysicalDrive4'
+mode = "tiered" # "ram_only", "ssd_only", or "tiered"
+size_mb = 512000
+cluster_size_kb = 64
+
+[writeback]
+reset_on_reboot = true
+super_user_persist = true
+
+[boot]
+ipxe_file = "sb/snponly-shim.efi"
+tftp_port = 69
+tftp_root = "D:\\boot"
+tftp_block_size = 1468
+tftp_window_size = 16
+ipv4_only = true
+
+[driver]
+driver_db_path = "D:\\drivers"
+winpe_inject = true
+hvci_filter = true
+
+[driver_pnp.network]
+source = "ms_update_catalog"
+require_whql = true
+require_hvci = true
+auto_approve = false
+
+[driver_pnp.graphics]
+source = "ms_update_catalog"
+require_whql = true
+require_hvci = true
+auto_approve = false
+
+[driver_pnp.system]
+source = "ms_update_catalog"
+require_whql = true
+require_hvci = true
+auto_approve = false
+
+[image]
+golden_path = "D:\\images\\golden.vhdx"
+max_versions = 3
+snapshot_before_update = true
+imagemaker_exclude = ["C:\\ArwanImageMaker\\", "D:\\", "S:\\"]
+
+[image_management]
+mount_drive_letter = "M:"
+allow_rw_mount = true
+lock_if_in_use = true
+
+[image_management.restore_point]
+max_points = 8
+auto_merge_threshold = 6
+
+[disk_types]
+image_disk = '\\.\PhysicalDrive0'
+writeback_disk = '\\.\PhysicalDrive3'
+gamesave_disk = '\\.\PhysicalDrive5'
+backup_disk = '\\.\PhysicalDrive6'
+game_disks = [
+  { physical_disk = '\\.\PhysicalDrive1', drive_letter = "D:", mode = "shared_writeback" },
+  { physical_disk = '\\.\PhysicalDrive2', drive_letter = "E:", mode = "shared_writeback" },
+]
+
+[anticheat_readiness]
+enabled = true
+game_location_warning = true
+required = ["tpm20", "secure_boot", "hvci", "vbs", "iommu"]
+
+[network_performance]
+jumbo_frames = true
+mtu = 9000
+per_client_rate_limit_mbps = 0 # 0 = unlimited
+iscsi_mpio = true
+qos_priority = "iscsi"
+
+[load_balancer]
+enabled = false
+vip = "192.168.1.100"
+backend_servers = ["192.168.1.10", "192.168.1.11", "192.168.1.12"]
+
+[auto_detect]
+enabled = true
+manual_override = true

@@ -1,0 +1,32 @@
+# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+
+[package]
+name = "arwandiskless-agent"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "arwandiskless-agent"
+path = "src/main.rs"
+
+[dependencies]
+arwandiskless-core = { path = "../arwandiskless-core" }
+arwandiskless-redirect = { path = "../arwandiskless-redirect" }
+arwandiskless-anticheat = { path = "../arwandiskless-anticheat" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+windows-service.workspace = true
+winreg.workspace = true
+
+[build-dependencies]
+winres.workspace = true

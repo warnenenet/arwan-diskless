@@ -1,0 +1,11 @@
+# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+
+[package]
+name = "arwandiskless-driver"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true

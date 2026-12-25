@@ -1,0 +1,18 @@
+# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+# Static CRT linkage so all Arwan Diskless .exe binaries run standalone across
+# Windows versions without requiring separate VC++ Redistributable DLLs.
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.i686-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-win7-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.i686-win7-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

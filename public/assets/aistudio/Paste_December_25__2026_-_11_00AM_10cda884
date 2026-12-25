@@ -1,0 +1,668 @@
+RustBootServer: Full Diskless Gaming Server
+Berikut adalah prompt lengkap yang siap Anda salin ke Google AI Studio. Prompt ini disusun dengan struktur berlapis agar agen AI tidak salah kaprah, mencakup tujuan, arsitektur, komponen, alur kerja, batasan teknis, dan deliverables. Saya sudah memasukkan semua keputusan final dari diskusi kita.
+
+text
+═══════════════════════════════════════════════════════════════════════
+PROMPT: BANGUN "RustBootServer" — FULL DISKLESS GAMING SERVER (WINDOWS, RUST)
+═══════════════════════════════════════════════════════════════════════
+
+## 0. PERAN DAN KONTEKS
+
+Anda adalah senior systems engineer yang ahli dalam:
+- Rust (async/Tokio, networking, low-level systems programming)
+- Windows Service development (Win32 API, raw disk access, Windows PE)
+- Jaringan: DHCP, TFTP, iPXE, iSCSI (RFC 7143), SCSI (SPC-4/SBC-3)
+- Windows deployment: WIM, VHDX, DISM, drvload, PnP driver injection
+- UEFI, Secure Boot, TPM 2.0, HVCI (Memory Integrity)
+- Performance engineering: caching, writeback, load balancing
+
+Tugas Anda adalah merancang dan membangun **RustBootServer**, sebuah aplikasi
+server native Rust (.exe) untuk Windows yang menyediakan layanan **full diskless
+gaming** untuk hingga **500 client** Windows 11, dengan target waktu boot
+**30–60 detik**.
+
+## 1. TUJUAN PRODUK
+
+RustBootServer memungkinkan client (PC gaming) untuk:
+- Booting Windows 11 **tanpa harddisk lokal sama sekali** melalui jaringan (PXE + iSCSI)
+- Menjalankan game dari **GameDisk bersama** yang disimpan di SSD fisik server
+- Menyimpan save game ke **GameSave Disk** yang persisten (tidak hilang saat reboot)
+- Mendapatkan **driver yang sesuai** secara otomatis berdasarkan hardware client
+- Booting dengan **UEFI + Secure Boot + TPM 2.0** aktif (untuk Windows 11 dan anti-cheat seperti FACEIT/Vanguard)
+- Kembali ke kondisi bersih setiap reboot (writeback di-reset), kecuali untuk GameSave Disk
+
+Server harus:
+- Berjalan sebagai **Windows Service** dengan hak Administrator
+- Mendukung **hingga 500 client** melalui **load balancing multi-server**
+- Menyediakan **dashboard admin** untuk manajemen client, image, driver, dan cache
+- Mendukung **Super User mode** untuk update master image secara manual dengan opsi Save/Discard
+- Menyimpan **versi golden image** dengan kemampuan rollback
+
+## 2. KEPUTUSAN ARSITEKTUR FINAL (WAJIB DIPATUHI)
+
+| Aspek | Keputusan | Catatan |
+|---|---|---|
+| **Mode diskless** | **Full diskless** — client tanpa SSD/HDD lokal sama sekali | Semua disk via iSCSI |
+| **Platform server** | **Windows** (utama), dengan komponen Linux opsional untuk akselerasi | Lihat §6 |
+| **Skala** | **Hingga 500 client** | Multi-server + load balancer |
+| **Jaringan** | Server: hingga **12 port 1Gbps** (bonding/LACP) atau **2×10GbE**; Switch: 16–48 port | Client: 1GbE |
+| **Writeback** | **Di-reset setiap reboot** untuk OS image dan GameDisk | Default policy |
+| **GameSave Disk** | **Satu LUN bersama**, setiap client memiliki **data sendiri di dalamnya** (misal folder per client berdasarkan MAC/ID) | Persisten, tidak di-reset |
+| **GameDisk** | **Shared read + session writeback**; mapping otomatis ke huruf drive (misal E: di server = E: di client) | Session writeback di-reset |
+| **Update image** | **Super User mode manual** — client ditandai "super", writeback dipertahankan, lalu Save/Discard ke golden | Versioned golden + rollback |
+| **Driver** | Auto-inject berdasarkan hardware ID: **LAN (wajib di WinPE)**, GPU, chipset, HID | Dari database paket driver |
+| **Boot target** | **30 detik (tercepat) – 60 detik (terlama)** | Optimasi wajib |
+| **Keamanan boot** | **UEFI + Secure Boot + TPM 2.0 + HVCI** | iPXE di-sign via Microsoft UEFI CA |
+| **Agent client** | Windows Service kecil di client (Rust binary atau PowerShell) | Melaporkan hardware, mapping LUN, TPM maintenance |
+
+## 3. ARSITEKTUR SISTEM
+
+### 3.1 Diagram Komponen (Satu Server)
+┌─────────────────────────────────────────────────────────────────────┐
+│ RustBootServer.exe (Windows Service, Administrator) │
+│ │
+│ ┌────────────┐ ┌────────────┐ ┌────────────┐ ┌────────────────┐ │
+│ │ DHCP Server│ │ TFTP Server│ │ iPXE HTTP │ │ iSCSI Target │ │
+│ │ (port 67) │ │ (port 69) │ │ Boot Server│ │ (port 3260) │ │
+│ │ Proxy/Ded. │ │ block opt. │ │ signed shim│ │ Multi-LUN │ │
+│ └─────┬──────┘ └─────┬──────┘ └─────┬──────┘ └───────┬────────┘ │
+│ │ │ │ │ │
+│ └──────────────┴──────────────┴─────────────────┘ │
+│ │ │
+│ ┌─────────▼─────────┐ │
+│ │ Boot Orchestrator │ │
+│ │ (MAC, HWID, policy)│ │
+│ └─────────┬─────────┘ │
+│ │ │
+│ ┌────────────────────────┼────────────────────────┐ │
+│ │ │ │ │
+│ ┌───▼────────┐ ┌───────────▼──────────┐ ┌──────────▼─────────┐│
+│ │ RAM Cache │ │ Writeback Manager │ │ Driver Layer ││
+│ │ Manager │ │ • Per-client buffer │ │ Manager ││
+│ │ • Image │ │ • RAM + SSD flush │ │ • WinPE inject ││
+│ │ • Game │ │ • Reset on reboot │ │ • Driver store ││
+│ │ • DashMap │ │ • Super User persist │ │ • HWID matching ││
+│ └────────────┘ └──────────────────────┘ └────────────────────┘│
+│ │
+│ ┌──────────────────────────────────────────────────────────────┐ │
+│ │ Golden Image Manager (versioned VHDX, snapshot, rollback) │ │
+│ └──────────────────────────────────────────────────────────────┘ │
+│ │
+│ ┌──────────────────────────────────────────────────────────────┐ │
+│ │ Admin API (Axum) + Dashboard (Tauri/Web) │ │
+│ │ • Client list + hardware info panel │ │
+│ │ • Image versioning + Save/Discard │ │
+│ │ • Driver package management │ │
+│ │ • Cache & writeback monitoring │ │
+│ │ • Super User toggle per client │ │
+│ └──────────────────────────────────────────────────────────────┘ │
+└─────────────────────────────────────────────────────────────────────┘
+
+text
+
+### 3.2 Topologi Multi-Server untuk 500 Client
+┌─────────────────────┐
+│ Load Balancer │
+│ (LVS/IPVS atau NLB)│
+│ VIP: 192.168.1.100 │
+└──────────┬──────────┘
+│
+┌────────────────────┼────────────────────┐
+│ │ │
+┌──────▼──────┐ ┌──────▼──────┐ ┌──────▼──────┐
+│ Server 1 │ │ Server 2 │ │ Server 3 │
+│ ~170 client │ │ ~170 client │ │ ~160 client │
+│ 128GB DDR5 │ │ 128GB DDR5 │ │ 128GB DDR5 │
+│ 2×10GbE │ │ 2×10GbE │ │ 2×10GbE │
+│ 3×NVMe WB │ │ 3×NVMe WB │ │ 3×NVMe WB │
+│ GameDisk SSD│ │ GameDisk SSD│ │ GameDisk SSD│
+│ GameSave SSD│ │ GameSave SSD│ │ GameSave SSD│
+└─────────────┘ └─────────────┘ └─────────────┘
+│ │ │
+└────────────────────┼────────────────────┘
+│
+┌──────────▼──────────┐
+│ Switch 16-48 port │
+│ 1GbE client / 10GbE │
+└──────────┬──────────┘
+│
+┌──────────▼──────────┐
+│ 500 Client (PXE) │
+│ UEFI + SecureBoot │
+│ + TPM 2.0 │
+└─────────────────────┘
+
+text
+
+**Catatan**: Untuk deployment awal, satu server dapat melayani ~150–200 client.
+Load balancer (LVS/IPVS direkomendasikan) mendistribusikan koneksi iSCSI
+berdasarkan source IP client atau round-robin. Setiap server memiliki
+**GameDisk dan GameSave SSD sendiri** (sinkronisasi antar server adalah
+tanggung jawab admin, bisa via robocopy/DFS).
+
+## 4. SPESIFIKASI KOMPONEN
+
+### 4.1 DHCP Server (port 67)
+- Mendukung **ProxyDHCP** (jika DHCP utama sudah ada di jaringan) atau **dedicated DHCP**
+- Mengirim opsi **SANBOOT (RFC 4173)** dan **PXE options** (66, 67)
+- Mengarahkan client ke **TFTP server** untuk file boot awal
+- Mencatat MAC address client yang boot untuk digunakan Boot Orchestrator
+
+### 4.2 TFTP Server (port 69)
+- Menyajikan file boot: `ipxe.efi`, `snponly.efi`, `wimboot`, `boot.wim`
+- **Optimasi**: TFTP block size 1428–1468, window size 8–16 untuk mempercepat transfer
+- Mendukung **concurrent transfers** untuk banyak client
+
+### 4.3 iPXE HTTP Boot Server
+- Menyajikan **iPXE yang sudah di-sign melalui Microsoft UEFI CA**
+  (referensi: `sb/snponly-shim.efi` dari Broom)
+- Build iPXE **IPv4-only** untuk menghilangkan timeout IPv6 (~6 detik per boot)
+- Menyajikan **boot script** dinamis per client (berdasarkan MAC/HWID) yang
+  mengarahkan ke iSCSI target yang sesuai
+- Client cukup mengaktifkan "Microsoft 3rd-party UEFI CA" di BIOS — **tanpa MOK enrollment**
+
+### 4.4 iSCSI Target (port 3260)
+- Implementasi **SCSI SPC-4/SBC-3** dengan **Queue Depth 32–64**
+- **Multi-LUN** dalam satu Target IQN per client (atau per group):
+  - **LUN 0**: `golden.vhdx` — OS image (read-only base + per-client writeback)
+  - **LUN 1..N**: GameDisk fisik (SSD) — shared read + per-client session writeback
+  - **LUN N+1**: GameSave Disk (SSD terpisah) — **persisten**, tidak di-reset
+- Mendukung **REPORT LUNS (0xA0)** untuk enumerasi LUN
+- **Writeback cache**: dual-layer RAM (DashMap lock-free) + SSD flush asinkron
+- Akses **raw disk** (`\\.\PhysicalDriveX`) untuk GameDisk dan GameSave SSD
+  (memerlukan hak Administrator)
+- **Target throughput**: ≥900 Mbps per server pada LAN Gigabit (referensi: Simple-Iscsi)
+
+### 4.5 Boot Orchestrator
+- Menerima informasi dari iPXE: **MAC address**, **vendor+device ID NIC**
+- Menentukan:
+  - Golden image version yang akan digunakan
+  - Driver layer yang cocok (LAN driver untuk WinPE, GPU/chipset untuk Windows)
+  - Apakah client dalam **Super User mode** (writeback dipertahankan)
+  - Mapping LUN ke huruf drive (GameDisk → E:, F:, dst.)
+- Mengatur **session layer** per client (writeback buffer, reset policy)
+
+### 4.6 RAM Cache Manager
+- **Image Read Cache**: cache `golden.vhdx` di RAM (opsional kompresi)
+- **Game Read Cache**: cache blok GameDisk yang sering diakses di RAM
+  menggunakan **DashMap** (lock-free) untuk akses instan dari banyak thread iSCSI
+- **Ukuran dapat dikonfigurasi** di `config.toml`:
+  ```toml
+  [cache]
+  image_cache_mb = 2048
+  game_cache_mb = 20480   # untuk server 32GB RAM
+  writeback_ram_mb_per_client = 512
+  writeback_ssd_path = "D:\\writeback"
+Panduan ukuran (referensi CCBoot):
+
+RAM Server	Image Cache	Game Cache	Writeback Buffer
+32 GB	1–2 GB	16–20 GB	8–10 GB total
+64 GB	2 GB	32–40 GB	16–20 GB total
+128 GB	2–4 GB	64–80 GB	32–40 GB total
+4.7 Writeback Manager
+Per-client write buffer di RAM (ukuran dapat dikonfigurasi, misal 256 MB–1 GB)
+
+Background flush ke SSD writeback (asinkron)
+
+Reset policy:
+
+OS Image (C:): di-reset setiap reboot
+
+GameDisk (E:, F:, ...): di-reset setiap reboot (session writeback)
+
+GameSave Disk (S:): TIDAK di-reset — tulisan langsung ke LUN persisten
+
+Super User mode: jika flag super_user = true untuk client, writeback
+dipertahankan sampai admin melakukan Commit atau Discard
+
+Coherency: saat client membaca blok, cek write buffer terlebih dahulu
+sebelum membaca dari disk fisik
+
+4.8 Driver Layer Manager
+Database paket driver dengan metadata:
+
+rust
+struct DriverPackage {
+    vendor_id: String,      // misal "10EC" (Realtek)
+    device_id: String,      // misal "8168"
+    class: DriverClass,     // Net, Display, System, HID
+    applicable_stage: Stage,// WinPE, Windows, Both
+    hvci_compatible: bool,
+    inf_path: PathBuf,
+    sys_path: PathBuf,
+    cat_path: PathBuf,
+}
+WinPE injection: driver NIC yang cocok di-inject via drvload sebelum
+jaringan diinisialisasi (wajib — tanpa ini client tidak bisa boot)
+
+Windows driver store: driver GPU/chipset/HID ditambahkan ke driver store
+golden image atau layer terpisah
+
+Reporting: jika tidak ada driver yang cocok untuk NIC, laporkan di
+dashboard dengan detail vendor+device ID
+
+HVCI filtering: hanya driver yang hvci_compatible = true yang di-inject
+ke golden image (untuk anti-cheat)
+
+4.9 Golden Image Manager
+Versioned golden image: simpan minimal 3 versi terakhir (golden.v001.vhdx,
+golden.v002.vhdx, dst.) untuk rollback
+
+Snapshot sebelum update: buat recovery point otomatis
+
+Super User flow:
+
+Admin mengaktifkan super_user = true untuk client tertentu
+Client boot → writeback dipertahankan
+Admin melakukan update (Windows Update, install software, driver)
+Client dimatikan → server menampilkan pilihan Save atau Discard
+Save: writeback di-commit ke golden.vhdx (versi baru dibuat)
+Discard: writeback dihapus; golden tetap versi lama
+Rollback: admin dapat memilih versi golden sebelumnya dari dashboard
+
+4.10 Admin API & Dashboard
+REST API (Axum) dengan endpoint:
+
+GET /api/clients — daftar client terhubung + hardware info
+
+GET /api/clients/:id/hardware — detail hardware (CPU, GPU, NIC, motherboard)
+
+POST /api/clients/:id/super-user — toggle Super User mode
+
+POST /api/clients/:id/commit — commit writeback ke golden
+
+POST /api/clients/:id/discard — discard writeback
+
+GET /api/images — daftar versi golden image
+
+POST /api/images/rollback — rollback ke versi tertentu
+
+GET /api/drivers — daftar paket driver
+
+POST /api/drivers/upload — upload paket driver
+
+GET /api/cache/stats — statistik cache (hit rate, ukuran)
+
+GET /api/writeback/stats — statistik writeback per client
+
+GET /api/gamedisk/mapping — mapping LUN ke huruf drive
+
+PUT /api/gamedisk/mapping — update mapping
+
+Dashboard (Tauri atau web): panel client menampilkan semua informasi
+hardware client (CPU, GPU, NIC, motherboard, RAM) yang dilaporkan oleh agent
+
+4.11 Agent Client (Windows Service kecil)
+Berjalan di setiap client sebagai Windows Service
+
+Tugas:
+
+Melaporkan hardware ID (CPU, GPU, NIC, motherboard, RAM) ke server
+via HTTP API — untuk driver matching dan panel client
+Memetakan LUN ke huruf drive berdasarkan mapping dari server
+(GameDisk → E:, F:; GameSave → S:)
+Mengarahkan GameSave ke LUN persisten (tidak melalui writeback reset)
+Menjalankan TPM Maintenance jika diperlukan:
+powershell
+Get-ScheduledTask -TaskPath "\Microsoft\Windows\TPM\" -TaskName "Tpm-Maintenance" | Start-ScheduledTask
+Melaporkan status (boot time, error, driver yang gagal dimuat) ke server
+Bisa berupa binary Rust kecil atau PowerShell script yang di-deploy
+via golden image
+
+5. ALUR KERJA UTAMA
+5.1 Alur Boot Client (Target 30–60 detik)
+text
+Power On
+  → BIOS Fast Boot + TPM 2.0 init (~300–800ms)
+  → PXE (UEFI Network Stack, IPv4-only)
+  → DHCP (Proxy/Dedicated) — dapat IP + SANBOOT
+  → TFTP: iPXE signed (sb/snponly-shim.efi) — block size optimized
+  → iPXE: HTTP boot script → iSCSI SANBOOT
+  → Windows Boot Manager (dari LUN 0: golden.vhdx)
+  → [WinPE stage] drvload NIC driver → koneksi iSCSI
+  → Windows boot (dari iSCSI LUN 0 + writeback)
+  → Agent client: lapor hardware, mapping LUN, TPM maintenance
+  → Windows login
+Optimasi wajib:
+
+iPXE build IPv4-only (hilangkan timeout IPv6 ~6 detik)
+
+TFTP block size 1428–1468, window size 8–16
+
+BIOS Fast Boot aktif
+
+RAM cache untuk image dan game (hit rate tinggi)
+
+Boot order: PXE pertama, bukan fallback ke disk lokal
+
+5.2 Alur Update Master Image (Super User)
+text
+1. Admin: aktifkan super_user = true untuk client X di dashboard
+2. Client X: boot → writeback dipertahankan (tidak di-reset)
+3. Admin: lakukan Windows Update / install software / driver di client X
+4. Client X: shutdown
+5. Server: tampilkan dialog Save / Discard
+6. Admin: pilih Save → writeback di-commit ke golden.vhdx (versi baru)
+   atau Discard → writeback dihapus
+7. Server: matikan super_user = false untuk client X
+8. Client lain: boot berikutnya menggunakan versi golden terbaru
+5.3 Alur GameSave
+text
+1. Client boot → agent mapping LUN GameSave ke drive S:
+2. Game menulis save ke S:\SaveGames\<client_id>\
+3. Tulisan langsung ke LUN persisten (tidak melalui writeback reset)
+4. Client reboot → GameSave tetap ada
+5. Client lain → memiliki folder sendiri di S:\SaveGames\<client_id_lain>\
+5.4 Alur Driver Matching
+text
+1. Client boot → iPXE kirim MAC + vendor/device ID NIC ke Boot Orchestrator
+2. Server: cocokkan HWID dengan database driver
+3. Jika cocok: inject driver NIC ke WinPE via drvload
+4. Jika tidak cocok: laporkan di dashboard ("NIC tidak dikenali: 10EC:8168")
+5. Setelah Windows boot: agent lapor GPU/chipset/HID HWID
+6. Server: cocokkan dan apply driver layer yang sesuai
+6. TEKNOLOGI DAN KOMPONEN
+6.1 Bahasa dan Framework
+Bahasa: Rust (stable, edition 2021)
+
+Async runtime: Tokio
+
+HTTP/API: Axum
+
+UI: Tauri v2 (desktop) atau web dashboard (Axum + template)
+
+Windows Service: windows-service crate
+
+Raw disk access: windows crate (Win32 API) untuk \\.\PhysicalDriveX
+
+6.2 Komponen Jaringan
+iSCSI Target: Referensi Simple-Iscsi (Rust, Windows) — dual-layer
+writeback cache, multi-LUN, DashMap lock-free; atau library iscsi-target
+crate; implementasi sendiri jika perlu kontrol penuh
+
+DHCP: crate dhcp4r atau implementasi sendiri (DHCP option parsing)
+
+TFTP: crate tftp-rs atau implementasi sendiri
+
+iPXE: build dari source dengan konfigurasi IPv4-only, di-sign via
+Microsoft UEFI CA (atau gunakan build yang sudah di-sign dari proyek Broom)
+
+6.3 Komponen Windows
+WIM manipulation: wimlib bindings atau wim-rs
+
+VHDX: windows crate untuk VHDX API, atau vhdx crate
+
+Driver injection: DISM via subprocess, atau drvload via WinPE
+
+TPM: PowerShell script untuk Tpm-Maintenance task
+
+HVCI: filter driver berdasarkan hvci_compatible flag
+
+6.4 Komponen Linux Opsional (untuk akselerasi)
+Load Balancer: LVS/IPVS (Linux) — sangat matang untuk beban iSCSI;
+bisa berjalan di VM Linux atau WSL2 jika ingin tetap di Windows
+
+Referensi arsitektur: Broom (Rust, Linux server) — untuk pola
+versioned golden image, driver layer, dan session layer
+
+Catatan: Server iSCSI tetap di Windows + Rust; Linux hanya untuk
+load balancing jika diperlukan
+
+7. KONFIGURASI (config.toml)
+toml
+[server]
+name = "RustBootServer-01"
+listen_ip = "192.168.1.10"
+admin_api_port = 8080
+
+[iscsi]
+port = 3260
+queue_depth = 64
+# Target IQN per client atau per group
+target_iqn_prefix = "iqn.rustboot:"
+
+[gamedisk]
+# Mapping LUN ke huruf drive dan physical disk
+[[gamedisk.lun]]
+lun = 1
+physical_disk = '\\.\PhysicalDrive1'
+drive_letter = "E:"
+label = "GameDisk-1"
+mode = "shared_writeback"
+
+[[gamedisk.lun]]
+lun = 2
+physical_disk = '\\.\PhysicalDrive2'
+drive_letter = "F:"
+label = "GameDisk-2"
+mode = "shared_writeback"
+
+[gamesave]
+lun = 10
+physical_disk = '\\.\PhysicalDrive3'
+drive_letter = "S:"
+label = "GameSave"
+mode = "persistent"
+# Setiap client punya folder sendiri: S:\SaveGames\<client_id>\
+
+[cache]
+image_cache_mb = 2048
+game_cache_mb = 20480
+writeback_ram_mb_per_client = 512
+writeback_ssd_path = "D:\\writeback"
+
+[writeback]
+reset_on_reboot = true
+super_user_persist = true
+
+[boot]
+ipxe_file = "sb/snponly-shim.efi"
+tftp_block_size = 1468
+tftp_window_size = 16
+ipv4_only = true
+
+[driver]
+driver_db_path = "D:\\drivers"
+winpe_inject = true
+hvci_filter = true
+
+[image]
+golden_path = "D:\\images\\golden.vhdx"
+max_versions = 3
+snapshot_before_update = true
+
+[load_balancer]
+enabled = false
+vip = "192.168.1.100"
+backend_servers = ["192.168.1.10", "192.168.1.11", "192.168.1.12"]
+8. BATASAN DAN PERTIMBANGAN
+8.1 Legal dan Lisensi
+Lisensi Windows: Mendistribusikan image Windows ke banyak client
+membutuhkan lisensi volume (VDA/EA) yang benar. Ini tanggung jawab admin.
+
+Driver signing: Filter driver (jika ada) harus WHQL-signed oleh
+Microsoft agar bisa dimuat di Windows 11 dengan Secure Boot.
+
+iPXE signing: Gunakan iPXE yang di-sign via Microsoft UEFI CA (bukan
+self-signed) untuk menghindari MOK enrollment.
+
+8.2 Performa
+Target boot: 30 detik (tercepat) – 60 detik (terlama)
+
+Throughput iSCSI: ≥900 Mbps per server pada LAN Gigabit
+
+RAM cache: wajib untuk mencapai target boot; tanpa cache, boot bisa
+melebihi 60 detik
+
+SSD writeback terpisah dari SSD GameDisk (jangan di-RAID 0; beban
+writeback bersifat random kecil)
+
+8.3 Keamanan
+Secure Boot: aktif; iPXE di-sign via Microsoft UEFI CA
+
+TPM 2.0: aktif; TPM Maintenance dijalankan saat first boot
+
+HVCI: driver yang di-inject harus hvci_compatible = true
+
+Raw disk access: service berjalan sebagai Administrator; pastikan
+server fisik aman
+
+8.4 Skalabilitas
+Satu server: ~150–200 client (128GB RAM, 2×10GbE, 3×NVMe WB)
+
+500 client: minimal 3 server + load balancer (LVS/IPVS)
+
+GameDisk dan GameSave SSD per server (sinkronisasi antar server via
+robocopy/DFS, tanggung jawab admin)
+
+9. DELIVERABLES
+9.1 Kode Sumber
+Workspace Cargo dengan struktur:
+
+text
+rustboot-server/
+├── Cargo.toml (workspace)
+├── crates/
+│   ├── rustboot-core/       # tipe data, config, error
+│   ├── rustboot-dhcp/       # DHCP server
+│   ├── rustboot-tftp/       # TFTP server
+│   ├── rustboot-iscsi/      # iSCSI target (multi-LUN, writeback)
+│   ├── rustboot-cache/      # RAM cache (DashMap)
+│   ├── rustboot-writeback/  # writeback manager
+│   ├── rustboot-driver/     # driver layer manager
+│   ├── rustboot-image/      # golden image manager (versioned VHDX)
+│   ├── rustboot-api/        # Axum REST API
+│   ├── rustboot-service/    # Windows Service wrapper
+│   └── rustboot-agent/      # agent client (Rust binary kecil)
+├── config.toml
+└── README.md
+Binary: rustboot-server.exe (Windows Service) dan rustboot-agent.exe
+(client agent)
+
+9.2 Dokumentasi
+Arsitektur: diagram komponen, alur boot, alur update, alur GameSave
+
+Deployment: cara menjalankan sebagai Windows Service, konfigurasi
+config.toml, setup load balancer
+
+Panduan driver: cara mengumpulkan paket driver, format metadata,
+cara upload ke server
+
+Panduan Super User: langkah-langkah update master image
+
+Troubleshooting: NIC tidak dikenali, boot gagal, TPM error, HVCI error
+
+9.3 Testing
+Unit test: DHCP option parsing, iSCSI PDU handling, cache coherency,
+driver matching logic, writeback reset policy
+
+Integration test: boot client di VM (QEMU dengan UEFI + TPM 2.0 +
+Secure Boot), verifikasi boot time, verifikasi GameSave persistensi
+
+Load test: simulasi 100+ client iSCSI connection (bisa menggunakan
+iscsi-initiator di VM)
+
+10. URUTAN IMPLEMENTASI (ROADMAP)
+Fase 1 — Core iSCSI + Cache (2–3 bulan)
+iSCSI target dengan multi-LUN + writeback cache (referensi Simple-Iscsi)
+
+RAM cache manager (DashMap) untuk image dan game
+
+Konfigurasi config.toml
+
+Unit test untuk iSCSI PDU dan cache
+
+Fase 2 — Boot Services (1–2 bulan)
+DHCP server (Proxy/Dedicated)
+
+TFTP server (block size optimized)
+
+iPXE HTTP boot server (signed shim, IPv4-only)
+
+Boot Orchestrator (MAC/HWID matching)
+
+Fase 3 — Driver & Image Management (2–3 bulan)
+Driver Layer Manager (database, WinPE injection, HVCI filter)
+
+Golden Image Manager (versioned VHDX, snapshot, rollback)
+
+Super User flow (toggle, Save/Discard)
+
+Agent client (hardware report, LUN mapping, TPM maintenance)
+
+Fase 4 — API, Dashboard, dan Load Balancing (2–3 bulan)
+REST API (Axum) dengan semua endpoint
+
+Dashboard (Tauri atau web) — panel client, image, driver, cache
+
+Load balancer integration (LVS/IPVS) untuk multi-server
+
+Dokumentasi lengkap dan testing
+
+Fase 5 — Optimasi dan Hardening (1–2 bulan)
+Optimasi boot time (target 30–60 detik)
+
+Load test 100+ client
+
+Security hardening (HVCI, Secure Boot, TPM)
+
+Panduan deployment produksi
+
+11. KRITERIA KEBERHASILAN
+✅ Client dapat boot Windows 11 tanpa disk lokal melalui PXE + iSCSI
+
+✅ Boot time 30–60 detik dengan UEFI + Secure Boot + TPM 2.0 aktif
+
+✅ GameDisk (E:, F:) muncul di client dan dapat digunakan untuk bermain
+
+✅ Writeback di-reset setiap reboot; GameSave Disk (S:) persisten
+
+✅ Super User mode dapat meng-update golden image dengan Save/Discard
+
+✅ Driver NIC/GPU/chipset/HID di-inject otomatis berdasarkan HWID
+
+✅ Dashboard menampilkan hardware info client
+
+✅ Server dapat melayani hingga 500 client melalui load balancing
+
+✅ Semua komponen berjalan sebagai Windows Service dengan hak Administrator
+
+✅ Dokumentasi lengkap dan testing memadai
+
+12. CATATAN AKHIR
+Jangan membuat Image Maker GUI di fase ini — fokus pada server dan agent.
+
+Jangan mengimplementasikan fitur di luar spesifikasi di atas tanpa
+konfirmasi.
+
+Gunakan referensi proyek yang disebutkan (Simple-Iscsi, Broom, pxe-np,
+quick-serve) sebagai panduan, tetapi implementasikan sendiri sesuai
+kebutuhan.
+
+Prioritaskan stabilitas dan performa boot di atas fitur tambahan.
+
+Pastikan semua kode dapat di-build menjadi .exe di Windows dengan
+cargo build --release.
+
+═══════════════════════════════════════════════════════════════════════
+AKHIR PROMPT
+═══════════════════════════════════════════════════════════════════════
+
+text
+
+---
+
+## 📌 Cara Menggunakan Prompt Ini di Google AI Studio
+
+1. **Salin seluruh blok prompt** di atas (dari `═══════ PROMPT` hingga `AKHIR PROMPT`).
+2. **Tempel ke Google AI Studio** sebagai system prompt atau initial message.
+3. **Tambahkan instruksi awal** seperti: *"Mulai dari Fase 1: implementasi iSCSI target dengan multi-LUN dan writeback cache. Berikan kode Rust yang lengkap untuk crate `rustboot-iscsi`."*
+4. **Iterasi per crate**: minta agen mengerjakan satu crate pada satu waktu (misalnya `rustboot-iscsi` dulu, lalu `rustboot-cache`, dst.) agar hasilnya fokus dan tidak terlalu panjang.
+5. **Minta test** untuk setiap crate sebelum lanjut ke crate berikutnya.
+
+## 💡 Saran Tambahan
+
+- **Jika agen AI kesulitan dengan iSCSI**: minta dia merujuk ke **Simple-Iscsi** (GitHub: `Simple-Iscsi`) sebagai referensi implementasi Rust di Windows.
+- **Jika agen AI kesulitan dengan driver layer**: minta dia merujuk ke **Broom** (GitHub: `broom`) untuk pola versioned golden image dan driver layer.
+- **Jika agen AI kesulitan dengan iPXE signing**: minta dia merujuk ke dokumentasi **iPXE Secure Boot** dan **Microsoft UEFI CA**.
+- **Untuk load balancing**: jika tetap ingin Windows, gunakan **Windows NLB**; jika terbuka untuk Linux, gunakan **LVS/IPVS** di VM Linux atau WSL2.

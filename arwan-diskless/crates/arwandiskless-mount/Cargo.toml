@@ -1,0 +1,17 @@
+# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+
+[package]
+name = "arwandiskless-mount"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true

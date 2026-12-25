@@ -1,0 +1,975 @@
+1. GameSave Disk: Opsi A (Satu SSD untuk Save + Persistent Layer)
+Setuju. Satu SSD fisik sebagai S: dengan struktur:
+
+text
+S:\
+├── Shared\              ← data bersama (manifest launcher, dll.)
+│   └── ProgramData\
+│       ├── Epic\
+│       └── Steam\
+├── Persist\<MAC>\       ← data per-client (isolated)
+│   ├── ProgramData\
+│   └── AppData\
+│       ├── Local\
+│       ├── Roaming\
+│       └── LocalLow\
+└── SaveSlots\<nama>\    ← (v2) slot save manual untuk roaming
+2. Shared vs Per-Client — Ini Jawabannya
+Pertanyaan Anda sangat tepat. Solusinya adalah tiga lapisan, bukan satu:
+
+Lapisan	Isi	Sifat	Kolisi?
+Shared (S:\Shared\)	Manifest launcher (Epic, Steam, Battle.net, Riot) — daftar game yang terinstal	Semua client baca-tulis yang sama	Tidak — jarang ditulis, dikendalikan mutex
+Per-Client (S:\Persist\<MAC>\)	AppData (settings, offline saves), ProgramData non-shared	Terisolasi per PC	Tidak — setiap PC punya folder sendiri
+SaveSlot (S:\SaveSlots\<slot>\)	(v2) Save offline yang bisa di-roaming manual	Berdasarkan nama slot yang dipilih user	Tidak — user pilih nama unik
+Mengapa ini menyelesaikan masalah Anda:
+
+Game terlihat "terinstal" di semua PC: karena manifest launcher ada di Shared, bukan per-client. PC 12 dan PC 30 sama-sama melihat Genshin "terinstal di D:\Games\Genshin".
+
+Offline save tidak bentrok: setiap PC punya S:\Persist\<MAC>\AppData\... sendiri. Dua orang main GTA di PC 12 dan PC 30 → save masing-masing terpisah.
+
+Roaming save (v2): jika customer mau lanjut di PC lain, dia pilih SaveSlot dengan nama sendiri (misal nomor HP). Slot disimpan di S:\SaveSlots\<nama>\. Tidak bentrok karena nama unik.
+
+Untuk v1: fokus Shared + Per-Client. SaveSlot masuk v2 (bisa ditambahkan tanpa mengubah arsitektur).
+
+3. Cakupan Redirect
+Setuju dengan rekomendasi: ProgramData + AppData dulu, dengan opsi konfigurasi untuk Program Files dan Documents\Desktop\Downloads di fase berikutnya.
+
+4. Registry — Bisa Baca Semua? Tidak, tapi Bisa Ditangani dengan Cerdas
+Realitas teknis: Aplikasi tidak bisa "membaca semua registry baru" secara otomatis dan universal. Alasannya:
+
+Registry punya jutaan key; menangkap semuanya = file .reg raksasa (ratusan MB) dan boot lambat.
+
+Banyak key sistem (hardware, driver, Windows update) yang tidak boleh dipersistenkan.
+
+Perubahan terjadi saat runtime; perlu snapshot sebelum shutdown.
+
+Solusi yang realistis dan sudah terbukti:
+
+Metode	Cara Kerja	Kapan Dipakai
+Predefined paths	Daftar key yang diketahui (Steam, Epic, Riot, Genshin, dll.) di-export/import otomatis	Default — mencakup 80% game populer
+Monitor saat install	Saat admin install game di Super User mode, Agent memonitor registry changes (via RegNotifyChangeKeyValue / ETW) dan menyimpan hanya key yang berubah	Saat Super User install game baru
+Manual add	Admin tambah key di dashboard	Game niche / khusus
+Game-specific profile	Profile .json berisi daftar key untuk game tertentu (bisa di-import dari komunitas)	Game yang butuh penanganan khusus
+Jadi: Aplikasi bisa menangkap registry baru yang dibuat game — tetapi hanya yang relevan, melalui monitoring saat install + predefined paths. Bukan "semua otomatis" seperti yang mungkin Anda bayangkan, tetapi cukup untuk semua game populer.
+
+Untuk Genshin Impact (menyimpan path di HKLM\SOFTWARE\miHoYo\Genshin Impact): key ini masuk predefined paths, di-export saat Super User install, di-import saat boot. Beres.
+
+5. Auto-Detect Game — Yakin Bisa? Ya, dengan Hybrid
+Bisa, dengan indikator berikut:
+
+steam_appid.txt / steam_api.dll → game Steam
+
+.item files / manifest → game Epic
+
+Folder name match dengan database game (bisa di-bundle)
+
+*.exe dengan ProductName di version info
+
+Registry lookup (HKLM\SOFTWARE\WOW6432Node\...)
+
+Hybrid: auto-detect sebagai default, admin bisa override/tambah manual. Jika auto-detect gagal (game niche), admin tambah manual di dashboard.
+
+6. Installer + Anti-Virus + Client-Side Self-Remove
+Installer: Server atau Client
+Installer (Inno Setup, free & recognized) menampilkan halaman pilihan:
+
+text
+┌─────────────────────────────────────────────┐
+│  Arwan Diskless — Pilih Mode Instalasi       │
+│                                              │
+│  ○ Server Side                               │
+│    Instal server lengkap: DHCP, TFTP,        │
+│    iSCSI, Dashboard, API, Load Balancer      │
+│                                              │
+│  ○ Client Side (Image Maker)                 │
+│    Instal Agent + Image Maker untuk         │
+│    membuat & upload master image.            │
+│    Image Maker akan otomatis dihapus         │
+│    setelah upload berhasil.                  │
+└─────────────────────────────────────────────┘
+Alur Client Side
+Installer → pilih Client Side → install Agent + Image Maker.
+
+Jalankan Image Maker → capture Windows (exclude folder Image Maker sendiri) → upload ke server.
+
+Setelah upload sukses → Image Maker self-uninstall (hapus folder, registry, shortcut).
+
+PC reboot → PXE boot → diskless dari server.
+
+Yang tersisa di PC: hanya Agent (Windows Service kecil) + Windows yang di-boot dari image. Tidak ada Image Maker.
+
+Yang perlu diperhatikan: Image Maker harus mengecualikan dirinya sendiri dari capture. Caranya: install Image Maker ke folder terpisah (misal C:\ArwanImageMaker\) dan tambahkan folder ini ke exclusion list saat capture. Setelah upload, folder dihapus.
+
+Anti-Virus / "Clean"
+Realitas: Untuk benar-benar tidak terdeteksi virus, Anda wajib memiliki Code Signing Certificate (EV atau OV) dari CA seperti DigiCert, Sectigo, atau GlobalSign. Ini berbayar (~USD 200–400/tahun). Tanpa signing:
+
+Windows Defender SmartScreen akan menampilkan "Unknown publisher".
+
+Beberapa antivirus (Kaspersky, Bitdefender) bisa false positive pada binary yang tidak di-sign, terutama yang mengakses raw disk.
+
+Yang bisa dilakukan untuk "clean":
+
+Sign semua binary (.exe, .dll) dengan certificate Anda.
+
+Gunakan installer standar (Inno Setup / NSIS / MSI) — dikenali oleh antivirus.
+
+Jangan obfuscate/pack binary — packer justru memicu deteksi.
+
+Jangan gunakan API mencurigakan (process injection, CreateRemoteThread, dll.) — kode Rust yang bersih + akses raw disk via Win32 API resmi aman.
+
+Submit ke Microsoft untuk false-positive review jika flagged (gratis, 1–2 hari).
+
+VirusTotal scan sebelum distribusi untuk memastikan.
+
+Saya akan tulis di prompt: "Gunakan Inno Setup, sign binary dengan certificate (placeholder untuk Anda isi), jangan obfuscate, dan sertakan VirusTotal check di build script."
+
+7. Fresh PC Setiap Boot — Sudah Tercakup
+Dengan per-client isolation + writeback reset, setiap client boot = fresh Windows + fresh AppData + fresh ProgramData (kecuali Shared). Tidak ada data penting orang lain yang tertinggal. Persis seperti yang Anda mau untuk warnet.
+
+📋 PROMPT FINAL — Arwan Diskless (Server + Agent + Image Maker + Installer)
+Berikut prompt lengkap yang siap Anda salin ke Google AI Studio. Prompt ini sudah mencakup semua keputusan final, branding, fitur baru, installer, dan batasan teknis.
+
+text
+═══════════════════════════════════════════════════════════════════════
+PROMPT: BANGUN "ARWAN DISKLESS" — FULL DISKLESS GAMING SYSTEM
+Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+═══════════════════════════════════════════════════════════════════════
+
+## 0. PERAN DAN KONTEKS
+
+Anda adalah senior systems engineer yang ahli dalam:
+- Rust (async/Tokio, networking, low-level systems, Windows Service)
+- Windows Service development (Win32 API, raw disk access, Windows PE)
+- Jaringan: DHCP, TFTP, iPXE, iSCSI (RFC 7143), SCSI (SPC-4/SBC-3)
+- Windows deployment: WIM, VHDX, DISM, drvload, PnP driver injection
+- UEFI, Secure Boot, TPM 2.0, HVCI (Memory Integrity)
+- NTFS Junction, Registry monitoring, Windows installer (Inno Setup)
+- Performance engineering: caching, writeback, load balancing
+
+Tugas Anda: merancang dan membangun **Arwan Diskless**, sebuah sistem
+diskless gaming lengkap untuk Windows, terdiri dari:
+1. **arwandiskless-server.exe** — Windows Service server
+2. **arwandiskless-agent.exe** — Agent client (Windows Service kecil)
+3. **arwandiskless-imagemaker.exe** — Tool capture & upload master image
+4. **Installer** (Inno Setup) — memilih mode Server atau Client
+
+Semua source code, binary, config, dashboard, dan dokumentasi
+menggunakan branding **"Arwan Diskless"** dan copyright
+**"Copyright (c) 2025 Arwan Sihombing. All rights reserved."**
+
+## 1. TUJUAN PRODUK
+
+Arwan Diskless memungkinkan client (PC gaming) untuk:
+- Booting Windows 11 **tanpa harddisk lokal** melalui PXE + iSCSI
+- Menjalankan game dari **GameDisk bersama** (SSD fisik server)
+- Menyimpan save game & persistent layer ke **GameSave Disk** (SSD terpisah)
+- Mendapatkan **driver otomatis** berdasarkan hardware ID
+- Booting dengan **UEFI + Secure Boot + TPM 2.0** aktif
+- **Fresh PC setiap boot** (writeback di-reset) — cocok untuk warnet
+- **Path consistency**: `D:` di server = `D:` di client (mencegah error game)
+- **Universal path redirection**: `ProgramData`/`AppData` dialihkan ke
+  persistent layer sehingga **semua game** (Epic, Genshin, Steam, dll.)
+  mengingat status instalasi dan save-nya
+
+Server harus:
+- Berjalan sebagai **Windows Service** (Administrator)
+- Mendukung **hingga 500 client** via load balancing multi-server
+- Menyediakan **dashboard admin** (Tauri/web) dengan panel client,
+  hardware info, Super User, rollback, driver, cache, LUN mapping
+- Mendukung **Super User mode** manual (Save/Discard ke golden image)
+- **Versioned golden image** dengan rollback
+
+## 2. KEPUTUSAN ARSITEKTUR FINAL
+
+| Aspek | Keputusan |
+|---|---|
+| **Mode diskless** | **Full diskless** — client tanpa SSD/HDD lokal |
+| **Platform server** | **Windows** (utama), komponen Linux opsional untuk akselerasi |
+| **Skala** | **Hingga 500 client** (multi-server + load balancer) |
+| **Jaringan** | Server: 12×1Gbps (bonding) atau 2×10GbE; Switch 16–48 port |
+| **Writeback** | **Di-reset setiap reboot** untuk OS image & GameDisk |
+| **GameSave Disk** | **Satu SSD fisik** (`S:`) dengan 3 lapisan: `Shared\`, `Persist\<MAC>\`, `SaveSlots\<nama>\` (v2) |
+| **GameDisk** | Shared read + session writeback; mapping otomatis `D:` server = `D:` client |
+| **Update image** | **Super User mode manual** — writeback dipertahankan, lalu Save/Discard |
+| **Driver** | Auto-inject berdasarkan HWID: LAN (wajib WinPE), GPU, chipset, HID |
+| **Boot target** | **30–60 detik** |
+| **Keamanan** | UEFI + Secure Boot + TPM 2.0 + HVCI |
+| **Agent client** | Windows Service kecil (Rust binary) |
+| **Path redirection** | NTFS Junction untuk `ProgramData` + `AppData` → `S:\` |
+| **Registry** | Export/import `.reg` via predefined paths + monitoring saat install |
+| **Auto-detect game** | Hybrid: auto-detect + manual override |
+| **Installer** | Inno Setup, pilih mode Server atau Client |
+| **Image Maker** | Self-uninstall setelah upload sukses |
+| **Anti-virus** | Code signing (placeholder), Inno Setup, no obfuscation |
+
+## 3. ARSITEKTUR SISTEM
+
+### 3.1 Diagram Komponen Server
+┌─────────────────────────────────────────────────────────────────────┐
+│ arwandiskless-server.exe (Windows Service, Administrator) │
+│ │
+│ ┌────────────┐ ┌────────────┐ ┌────────────┐ ┌────────────────┐ │
+│ │ DHCP Server│ │ TFTP Server│ │ iPXE HTTP │ │ iSCSI Target │ │
+│ │ (port 67) │ │ (port 69) │ │ Boot Server│ │ (port 3260) │ │
+│ └─────┬──────┘ └─────┬──────┘ └─────┬──────┘ └───────┬────────┘ │
+│ └──────────────┴──────────────┴─────────────────┘ │
+│ │ │
+│ ┌─────────▼─────────┐ │
+│ │ Boot Orchestrator │ │
+│ └─────────┬─────────┘ │
+│ ┌────────────────────────┼────────────────────────┐ │
+│ ┌───▼────────┐ ┌───────────▼──────────┐ ┌──────────▼─────────┐│
+│ │ RAM Cache │ │ Writeback Manager │ │ Driver Layer ││
+│ │ Manager │ │ • Per-client buffer │ │ Manager ││
+│ │ • Image │ │ • Reset on reboot │ │ • WinPE inject ││
+│ │ • Game │ │ • Super User persist │ │ • HVCI filter ││
+│ └────────────┘ └──────────────────────┘ └────────────────────┘│
+│ │
+│ ┌──────────────────────────────────────────────────────────────┐ │
+│ │ Golden Image Manager (versioned VHDX, snapshot, rollback) │ │
+│ └──────────────────────────────────────────────────────────────┘ │
+│ ┌──────────────────────────────────────────────────────────────┐ │
+│ │ Path Redirection Manager (Shared + Per-Client layers) │ │
+│ │ • NTFS Junction rules │ │
+│ │ • Registry export/import rules │ │
+│ │ • Seeding content │ │
+│ └──────────────────────────────────────────────────────────────┘ │
+│ ┌──────────────────────────────────────────────────────────────┐ │
+│ │ Admin API (Axum) + Dashboard (Tauri/Web) │ │
+│ └──────────────────────────────────────────────────────────────┘ │
+└─────────────────────────────────────────────────────────────────────┘
+
+text
+
+### 3.2 Topologi Multi-Server (500 Client)
+┌─────────────────────┐
+│ Load Balancer │
+│ (LVS/IPVS atau NLB)│
+│ VIP: 192.168.1.100 │
+└──────────┬──────────┘
+┌────────────────────┼────────────────────┐
+┌──────▼──────┐ ┌──────▼──────┐ ┌──────▼──────┐
+│ Server 1 │ │ Server 2 │ │ Server 3 │
+│ ~170 client │ │ ~170 client │ │ ~160 client │
+│ 128GB DDR5 │ │ 128GB DDR5 │ │ 128GB DDR5 │
+│ 2×10GbE │ │ 2×10GbE │ │ 2×10GbE │
+│ 3×NVMe WB │ │ 3×NVMe WB │ │ 3×NVMe WB │
+│ GameDisk SSD│ │ GameDisk SSD│ │ GameDisk SSD│
+│ GameSave SSD│ │ GameSave SSD│ │ GameSave SSD│
+└─────────────┘ └─────────────┘ └─────────────┘
+┌──────────▼──────────┐
+│ Switch 16-48 port │
+└──────────┬──────────┘
+┌──────────▼──────────┐
+│ 500 Client (PXE) │
+└─────────────────────┘
+
+text
+
+## 4. SPESIFIKASI KOMPONEN
+
+### 4.1 DHCP Server (port 67)
+- ProxyDHCP atau dedicated DHCP
+- Opsi SANBOOT (RFC 4173) + PXE options (66, 67)
+- Mencatat MAC client untuk Boot Orchestrator
+
+### 4.2 TFTP Server (port 69)
+- Menyajikan `ipxe.efi`, `snponly.efi`, `wimboot`, `boot.wim`
+- **Block size 1428–1468, window size 8–16**
+- Concurrent transfers untuk banyak client
+
+### 4.3 iPXE HTTP Boot Server
+- **iPXE yang di-sign via Microsoft UEFI CA** (`sb/snponly-shim.efi`)
+- Build **IPv4-only** (hilangkan timeout IPv6 ~6 detik)
+- Boot script dinamis per client (MAC/HWID)
+- Client cukup aktifkan "Microsoft 3rd-party UEFI CA" — **tanpa MOK enrollment**
+
+### 4.4 iSCSI Target (port 3260)
+- SCSI SPC-4/SBC-3, Queue Depth 32–64
+- **Multi-LUN** per Target IQN:
+  - **LUN 0**: `golden.vhdx` — OS image (read-only + per-client writeback)
+  - **LUN 1..N**: GameDisk fisik (SSD) — shared read + session writeback
+  - **LUN N+1**: GameSave Disk (SSD `S:`) — **persistent** (tidak di-reset)
+- REPORT LUNS (0xA0)
+- Writeback cache: dual-layer RAM (DashMap) + SSD flush asinkron
+- Raw disk access: `\\.\PhysicalDriveX` (Administrator)
+- Throughput: ≥900 Mbps per server pada LAN Gigabit
+
+### 4.5 Boot Orchestrator
+- Menerima MAC + vendor/device ID NIC dari iPXE
+- Menentukan: golden image version, driver layer, Super User mode,
+  mapping LUN → huruf drive
+- Mengatur session layer per client
+
+### 4.6 RAM Cache Manager
+- Image Read Cache + Game Read Cache (DashMap lock-free)
+- Konfigurasi:
+  ```toml
+  [cache]
+  image_cache_mb = 2048
+  game_cache_mb = 20480
+  writeback_ram_mb_per_client = 512
+  writeback_ssd_path = "D:\\writeback"
+Panduan: 32GB RAM → 16–20GB Game Cache; 64GB → 32–40GB;
+128GB → 64–80GB
+
+4.7 Writeback Manager
+Per-client RAM buffer (256MB–1GB) + background flush ke SSD
+
+Reset policy:
+
+OS Image (C:): reset setiap reboot
+
+GameDisk (D:, E:): reset setiap reboot (session writeback)
+
+GameSave Disk (S:): TIDAK di-reset — langsung ke LUN persisten
+
+Super User mode: super_user = true → writeback dipertahankan
+sampai admin Commit/Discard
+
+Coherency: cek write buffer sebelum baca disk fisik
+
+4.8 Driver Layer Manager
+Database paket driver dengan metadata:
+
+rust
+struct DriverPackage {
+    vendor_id: String,
+    device_id: String,
+    class: DriverClass,     // Net, Display, System, HID
+    applicable_stage: Stage,// WinPE, Windows, Both
+    hvci_compatible: bool,
+    inf_path: PathBuf,
+    sys_path: PathBuf,
+    cat_path: PathBuf,
+}
+WinPE injection: NIC driver via drvload sebelum jaringan
+
+Windows driver store: GPU/chipset/HID ke driver store golden
+
+Reporting jika NIC tidak dikenali (vendor:device ID)
+
+HVCI filtering: hanya hvci_compatible = true yang di-inject
+
+4.9 Golden Image Manager
+Versioned: golden.v001.vhdx, golden.v002.vhdx, dst. (min 3 versi)
+
+Snapshot sebelum update
+
+Super User flow:
+
+Admin aktifkan super_user = true untuk client X
+Client X boot → writeback dipertahankan
+Admin update Windows/software/driver di client X
+Client X shutdown → server tampilkan Save atau Discard
+Save: writeback di-commit ke golden.vhdx (versi baru)
+Discard: writeback dihapus, golden tetap versi lama
+Rollback: admin pilih versi sebelumnya
+
+4.10 Path Redirection Manager (FITUR BARU — KRUSIAL)
+Tujuan: Mengatasi masalah game yang menulis ke C: (sistem) tetapi
+file asli di D: (GameDisk), sehingga game "lupa" dirinya terinstal
+setiap reboot.
+
+Tiga lapisan di GameSave Disk (S:):
+
+text
+S:\
+├── Shared\                    ← data bersama semua client
+│   └── ProgramData\
+│       ├── Epic\              ← manifest Epic (daftar game terinstal)
+│       ├── Steam\             ← manifest Steam
+│       ├── Battle.net\
+│       └── Riot Games\
+│
+├── Persist\<MAC_CLIENT>\      ← data per-client (isolated)
+│   ├── ProgramData\
+│   │   ├── Google\            ← (non-shared, per-client)
+│   │   └── ...                ← lainnya
+│   └── AppData\
+│       ├── Local\             ← settings, cache
+│       ├── Roaming\           ← save game offline
+│       └── LocalLow\          ← save game offline
+│
+└── SaveSlots\<nama_slot>\     ← (v2) roaming save manual
+Mapping NTFS Junction yang dibuat Agent saat boot:
+
+Sumber di C:	Tujuan di S:	Sifat
+C:\ProgramData\Epic	S:\Shared\ProgramData\Epic	Shared
+C:\ProgramData\Steam	S:\Shared\ProgramData\Steam	Shared
+C:\ProgramData\Battle.net	S:\Shared\ProgramData\Battle.net	Shared
+C:\ProgramData\Riot Games	S:\Shared\ProgramData\Riot Games	Shared
+C:\ProgramData\Google	S:\Persist\<MAC>\ProgramData\Google	Per-client
+C:\Users\<user>\AppData\Local	S:\Persist\<MAC>\AppData\Local	Per-client
+C:\Users\<user>\AppData\Roaming	S:\Persist\<MAC>\AppData\Roaming	Per-client
+C:\Users\<user>\AppData\LocalLow	S:\Persist\<MAC>\AppData\LocalLow	Per-client
+C:\ProgramData\Microsoft\Windows\WER	(tidak di-redirect, ignore)	Ignore
+Seeding: Saat client baru pertama kali boot, Agent menyalin isi default
+C:\ProgramData (dari golden) ke S:\Persist\<MAC>\ProgramData sebelum
+membuat junction. Ini mencegah "Windows tidak menemukan file sistem".
+
+Ignore list default (tidak di-redirect, tetap di writeback reset):
+
+C:\ProgramData\Microsoft\Windows\WER (error reporting)
+
+C:\ProgramData\Package Cache (installer cache)
+
+C:\Users\<user>\AppData\Local\Temp
+
+C:\Users\<user>\AppData\Local\Microsoft\Windows\INetCache
+
+C:\Users\<user>\AppData\Local\Microsoft\Windows\WebCache
+
+Registry Persistence (metode cerdas, bukan "semua otomatis"):
+
+Predefined paths (default, mencakup 80% game populer):
+
+HKLM\SOFTWARE\WOW6432Node\Valve\Steam
+
+HKLM\SOFTWARE\WOW6432Node\EpicGames
+
+HKLM\SOFTWARE\miHoYo\Genshin Impact
+
+HKLM\SOFTWARE\WOW6432Node\Riot Games
+
+HKLM\SOFTWARE\WOW6432Node\Battle.net
+
+(daftar lengkap di config.toml section [registry_paths])
+
+Monitoring saat install: Saat Super User install game, Agent
+memonitor registry changes (RegNotifyChangeKeyValue / ETW) dan
+menyimpan hanya key yang berubah ke S:\Persist\<MAC>\Registry\
+
+Export/import: Key di-export ke .reg saat shutdown/selesai install,
+di-import saat boot (setelah junction dibuat)
+
+Manual add: Admin tambah key di dashboard
+
+Game profile: File .json berisi daftar key per game (bisa di-import)
+
+4.11 Auto-Detect Game (Hybrid)
+Indikator: steam_appid.txt, steam_api.dll, .item (Epic),
+folder name match database, *.exe ProductName, registry lookup
+
+Default: auto-detect + buat aturan redirect otomatis
+
+Override: admin bisa tambah/edit/hapus aturan manual
+
+Opt-out per game: jika game tidak cocok redirect, admin bisa
+menonaktifkan
+
+4.12 Admin API & Dashboard
+REST API (Axum):
+
+GET /api/clients — daftar client + hardware info
+
+GET /api/clients/:id/hardware — CPU, GPU, NIC, motherboard, RAM
+
+POST /api/clients/:id/super-user — toggle Super User
+
+POST /api/clients/:id/commit — commit writeback ke golden
+
+POST /api/clients/:id/discard — discard writeback
+
+GET /api/images — daftar versi golden
+
+POST /api/images/rollback — rollback
+
+GET /api/drivers — daftar paket driver
+
+POST /api/drivers/upload — upload paket driver
+
+GET /api/cache/stats — statistik cache
+
+GET /api/writeback/stats — writeback per client
+
+GET /api/gamedisk/mapping — mapping LUN → huruf drive
+
+PUT /api/gamedisk/mapping — update mapping
+
+GET /api/gamedisk/physical-disks — daftar physical disk tersedia
+
+POST /api/gamedisk/select — pilih physical disk untuk GameDisk
+
+GET /api/redirect/rules — aturan path redirection
+
+PUT /api/redirect/rules — update aturan
+
+GET /api/redirect/persist-usage — space usage per client di S:
+
+GET /api/branding — nama aplikasi & copyright
+
+Dashboard (Tauri atau web):
+
+Panel Client: daftar client + hardware info lengkap
+
+GameDisk Manager: tombol "Select Physical Disk" dengan
+dropdown physical disk yang terdeteksi server, mapping ke huruf drive
+
+Super User Panel: toggle per client, Save/Discard
+
+Golden Image Panel: versioning, rollback
+
+Driver Panel: upload, metadata, HVCI flag
+
+Cache Calculator: kalkulator RAM cache berdasarkan RAM server
+
+Redirect Rules Panel: aturan Shared vs Per-Client, ignore list
+
+Space Monitor: penggunaan S: per client
+
+Branding: "Arwan Diskless — Copyright (c) 2025 Arwan Sihombing"
+
+4.13 Agent Client (Windows Service)
+Berjalan di setiap client sebagai Windows Service
+
+Tugas:
+
+Lapor hardware ID (CPU, GPU, NIC, motherboard, RAM) via HTTP API
+Mapping LUN → huruf drive berdasarkan mapping dari server
+(D: server = D: client, E: server = E: client)
+Buat NTFS Junction untuk path redirection (Shared + Per-Client)
+saat boot, setelah seeding jika perlu
+Seeding: salin isi default C:\ProgramData ke
+S:\Persist\<MAC>\ProgramData saat first boot
+Registry import: import .reg dari S:\Persist\<MAC>\Registry\
+setelah junction dibuat
+Registry monitor (saat Super User): monitor changes, export ke .reg
+TPM Maintenance:
+powershell
+Get-ScheduledTask -TaskPath "\Microsoft\Windows\TPM\" -TaskName "Tpm-Maintenance" | Start-ScheduledTask
+Lapor status (boot time, error, driver gagal) ke server
+4.14 Image Maker (Client-Side, Self-Uninstall)
+Tool standalone untuk capture master image
+
+Alur:
+
+Installer Client Side → install Agent + Image Maker
+Image Maker di-install ke C:\ArwanImageMaker\ (folder terpisah)
+Jalankan Image Maker → capture Windows kecuali C:\ArwanImageMaker\
+(exclusion list) → buat VHDX → upload ke server via API
+Upload sukses → Image Maker self-uninstall:
+Hapus folder C:\ArwanImageMaker\
+Hapus registry entries
+Hapus shortcut
+Hapus service jika ada
+PC reboot → PXE boot → diskless dari server
+Yang tersisa: hanya Agent + Windows (dari image)
+Exclusion list saat capture: C:\ArwanImageMaker\, D:\ (GameDisk
+bukan bagian dari OS image), S:\ (GameSave bukan bagian dari OS image)
+
+Self-uninstall: setelah upload sukses, Image Maker menghapus dirinya
+sendiri (via cmd /c rmdir /s /q "C:\ArwanImageMaker" setelah proses
+exit, atau via installer uninstaller)
+
+4.15 Installer (Inno Setup)
+Halaman pilihan:
+
+Server Side: install arwandiskless-server.exe sebagai Windows
+Service, dashboard, config default, firewall rules (DHCP 67, TFTP 69,
+iSCSI 3260, API 8080)
+
+Client Side (Image Maker): install arwandiskless-agent.exe
+sebagai Windows Service + arwandiskless-imagemaker.exe (portable)
+
+Server Side: semua komponen server aktif, service auto-start,
+dashboard shortcut
+
+Client Side: Agent aktif, Image Maker hanya untuk one-time upload,
+self-uninstall setelah sukses
+
+Code signing: placeholder untuk certificate Anda (sign-tool di
+build script); tanpa signing, SmartScreen akan flag "unknown publisher"
+
+Clean: Inno Setup (recognized), no obfuscation, no packing,
+VirusTotal scan di build script
+
+Branding: "Arwan Diskless" + "Copyright (c) 2025 Arwan Sihombing"
+di installer, shortcut, dan About dialog
+
+5. ALUR KERJA
+5.1 Boot Client (Target 30–60 detik)
+text
+Power On
+  → BIOS Fast Boot + TPM 2.0 init (~300–800ms)
+  → PXE (UEFI Network Stack, IPv4-only)
+  → DHCP → TFTP: iPXE signed → HTTP boot script → iSCSI SANBOOT
+  → Windows Boot Manager (LUN 0: golden.vhdx)
+  → [WinPE] drvload NIC driver → koneksi iSCSI
+  → Windows boot (LUN 0 + writeback)
+  → Agent: lapor hardware, mapping LUN, buat junction, seeding,
+           registry import, TPM maintenance
+  → Windows login
+5.2 Super User Update
+text
+1. Admin: super_user = true untuk client X
+2. Client X boot → writeback dipertahankan
+3. Admin update Windows/software/driver di client X
+4. Client X shutdown → server tampilkan Save/Discard
+5. Admin pilih Save → writeback di-commit ke golden (versi baru)
+   atau Discard → writeback dihapus
+6. Admin: super_user = false
+7. Client lain: boot berikutnya pakai golden terbaru
+5.3 GameSave & Path Redirection
+text
+1. Client boot → Agent buat junction:
+   C:\ProgramData\Epic → S:\Shared\ProgramData\Epic
+   C:\Users\<user>\AppData\Local → S:\Persist\<MAC>\AppData\Local
+2. Game (Epic/Genshin/dll.) menulis ke C:\ProgramData\... → transparan
+   masuk ke S:\Shared\... atau S:\Persist\<MAC>\...
+3. Client reboot → writeback C: di-reset, junction dibuat ulang,
+   data di S: tetap ada
+4. Game boot berikutnya → baca C:\ProgramData\... → masih ada → jalan
+5. Client lain → punya <MAC> sendiri → tidak konflik
+5.4 Image Maker
+text
+1. Installer Client Side → Agent + Image Maker
+2. Jalankan Image Maker → capture (exclude ArwanImageMaker folder)
+3. Upload ke server → sukses
+4. Image Maker self-uninstall (hapus folder, registry, shortcut)
+5. PC reboot → PXE → diskless
+6. Tersisa: Agent + Windows (dari image)
+6. TEKNOLOGI
+Bahasa: Rust (stable, edition 2021)
+
+Async: Tokio
+
+HTTP/API: Axum
+
+UI: Tauri v2 atau web dashboard
+
+Windows Service: windows-service crate
+
+Raw disk: windows crate (Win32 API \\.\PhysicalDriveX)
+
+iSCSI: referensi Simple-Iscsi (Rust, Windows) atau iscsi-target crate
+
+DHCP: dhcp4r atau implementasi sendiri
+
+TFTP: tftp-rs atau implementasi sendiri
+
+iPXE: build IPv4-only, sign via Microsoft UEFI CA
+
+WIM: wimlib bindings atau wim-rs
+
+VHDX: windows crate atau vhdx crate
+
+Driver injection: DISM subprocess / drvload WinPE
+
+NTFS Junction: windows crate (CreateSymbolicLink / mklink /J)
+
+Registry: winreg crate + RegNotifyChangeKeyValue
+
+Installer: Inno Setup (free)
+
+Code signing: placeholder di build script (signtool.exe)
+
+Load balancer: LVS/IPVS (Linux, opsional) atau Windows NLB
+
+7. KONFIGURASI (config.toml)
+toml
+[branding]
+name = "Arwan Diskless"
+author = "Arwan Sihombing"
+copyright = "Copyright (c) 2025 Arwan Sihombing. All rights reserved."
+version = "1.0.0"
+
+[server]
+name = "ArwanDiskless-01"
+listen_ip = "192.168.1.10"
+admin_api_port = 8080
+
+[iscsi]
+port = 3260
+queue_depth = 64
+target_iqn_prefix = "iqn.arwandiskless:"
+
+[gamedisk]
+# Mapping LUN → huruf drive (path consistency: D: server = D: client)
+[[gamedisk.lun]]
+lun = 1
+physical_disk = '\\.\PhysicalDrive1'
+drive_letter = "D:"
+label = "GameDisk-1"
+mode = "shared_writeback"
+
+[gamesave]
+lun = 10
+physical_disk = '\\.\PhysicalDrive3'
+drive_letter = "S:"
+label = "GameSave"
+mode = "persistent"
+# Struktur: S:\Shared\, S:\Persist\<MAC>\, S:\SaveSlots\<nama>\
+shared_path = "S:\\Shared"
+persist_path = "S:\\Persist"
+saveslots_path = "S:\\SaveSlots"
+
+[path_redirect]
+# Shared layer (semua client baca-tulis yang sama)
+[[path_redirect.shared]]
+source = "C:\\ProgramData\\Epic"
+target = "S:\\Shared\\ProgramData\\Epic"
+
+[[path_redirect.shared]]
+source = "C:\\ProgramData\\Steam"
+target = "S:\\Shared\\ProgramData\\Steam"
+
+# Per-client layer (isolated per MAC)
+[[path_redirect.per_client]]
+source = "C:\\Users\\*\\AppData\\Local"
+target = "S:\\Persist\\{MAC}\\AppData\\Local"
+
+[[path_redirect.per_client]]
+source = "C:\\Users\\*\\AppData\\Roaming"
+target = "S:\\Persist\\{MAC}\\AppData\\Roaming"
+
+[[path_redirect.per_client]]
+source = "C:\\Users\\*\\AppData\\LocalLow"
+target = "S:\\Persist\\{MAC}\\AppData\\LocalLow"
+
+# Ignore list (tidak di-redirect, tetap di writeback reset)
+ignore = [
+  "C:\\ProgramData\\Microsoft\\Windows\\WER",
+  "C:\\ProgramData\\Package Cache",
+  "C:\\Users\\*\\AppData\\Local\\Temp",
+  "C:\\Users\\*\\AppData\\Local\\Microsoft\\Windows\\INetCache",
+  "C:\\Users\\*\\AppData\\Local\\Microsoft\\Windows\\WebCache",
+]
+
+[registry_paths]
+# Predefined paths (export/import otomatis)
+predefined = [
+  "HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam",
+  "HKLM\\SOFTWARE\\WOW6432Node\\EpicGames",
+  "HKLM\\SOFTWARE\\miHoYo\\Genshin Impact",
+  "HKLM\\SOFTWARE\\WOW6432Node\\Riot Games",
+  "HKLM\\SOFTWARE\\WOW6432Node\\Battle.net",
+]
+monitor_during_install = true
+export_path = "S:\\Persist\\{MAC}\\Registry"
+
+[cache]
+image_cache_mb = 2048
+game_cache_mb = 20480
+writeback_ram_mb_per_client = 512
+writeback_ssd_path = "D:\\writeback"
+
+[writeback]
+reset_on_reboot = true
+super_user_persist = true
+
+[boot]
+ipxe_file = "sb/snponly-shim.efi"
+tftp_block_size = 1468
+tftp_window_size = 16
+ipv4_only = true
+
+[driver]
+driver_db_path = "D:\\drivers"
+winpe_inject = true
+hvci_filter = true
+
+[image]
+golden_path = "D:\\images\\golden.vhdx"
+max_versions = 3
+snapshot_before_update = true
+imagemaker_exclude = ["C:\\ArwanImageMaker\\"]
+
+[load_balancer]
+enabled = false
+vip = "192.168.1.100"
+backend_servers = ["192.168.1.10", "192.168.1.11", "192.168.1.12"]
+
+[auto_detect]
+enabled = true
+manual_override = true
+8. BATASAN DAN PERTIMBANGAN
+8.1 Legal
+Lisensi Windows: butuh lisensi volume (VDA/EA) untuk distribusi
+image ke banyak client — tanggung jawab admin
+
+Driver signing: filter driver (jika ada) harus WHQL-signed
+
+iPXE signing: gunakan yang di-sign via Microsoft UEFI CA
+
+Code signing installer: butuh certificate (OV/EV) dari CA — berbayar;
+tanpa ini SmartScreen flag "unknown publisher"
+
+8.2 Performa
+Target boot: 30–60 detik
+
+Throughput iSCSI: ≥900 Mbps per server pada LAN Gigabit
+
+RAM cache wajib; tanpa cache boot bisa >60 detik
+
+SSD writeback terpisah dari SSD GameDisk
+
+8.3 Keamanan
+Secure Boot aktif; iPXE di-sign Microsoft UEFI CA
+
+TPM 2.0 aktif; TPM Maintenance dijalankan saat first boot
+
+HVCI: driver harus hvci_compatible = true
+
+Raw disk access: service Administrator; server fisik aman
+
+8.4 Skalabilitas
+1 server: ~150–200 client (128GB RAM, 2×10GbE, 3×NVMe WB)
+
+500 client: minimal 3 server + load balancer (LVS/IPVS)
+
+GameDisk & GameSave SSD per server (sinkronisasi antar server via
+robocopy/DFS, tanggung jawab admin)
+
+8.5 Anti-Virus
+Sign binary dengan certificate (placeholder di build script)
+
+Inno Setup (recognized)
+
+No obfuscation/packing
+
+VirusTotal scan di build script
+
+Submit false-positive review ke Microsoft jika flagged
+
+9. DELIVERABLES
+9.1 Kode Sumber
+text
+arwan-diskless/
+├── Cargo.toml (workspace)
+├── crates/
+│   ├── arwandiskless-core/       # tipe data, config, error, branding
+│   ├── arwandiskless-dhcp/       # DHCP server
+│   ├── arwandiskless-tftp/       # TFTP server
+│   ├── arwandiskless-iscsi/      # iSCSI target (multi-LUN, writeback)
+│   ├── arwandiskless-cache/      # RAM cache (DashMap)
+│   ├── arwandiskless-writeback/  # writeback manager
+│   ├── arwandiskless-driver/     # driver layer manager
+│   ├── arwandiskless-image/      # golden image manager (versioned VHDX)
+│   ├── arwandiskless-redirect/   # path redirection (junction, registry)
+│   ├── arwandiskless-api/        # Axum REST API
+│   ├── arwandiskless-service/    # Windows Service wrapper (server)
+│   ├── arwandiskless-agent/      # Agent client (Rust binary)
+│   └── arwandiskless-imagemaker/ # Image Maker (capture + upload + self-uninstall)
+├── installer/
+│   ├── arwan-diskless.iss        # Inno Setup script (Server/Client choice)
+│   └── assets/                   # icon, branding
+├── config.toml
+├── build-windows.ps1             # build + sign + VirusTotal scan
+├── README.md
+└── docs/
+    ├── ARCHITECTURE.md
+    ├── DEPLOYMENT.md
+    ├── DRIVER_GUIDE.md
+    ├── SUPER_USER_GUIDE.md
+    ├── REDIRECT_GUIDE.md
+    └── TROUBLESHOOTING.md
+9.2 Binary
+arwandiskless-server.exe (Windows Service)
+
+arwandiskless-agent.exe (Agent client)
+
+arwandiskless-imagemaker.exe (Image Maker, self-uninstall)
+
+ArwanDiskless-Setup.exe (Inno Setup installer)
+
+9.3 Dokumentasi
+Arsitektur, deployment, driver guide, Super User guide,
+redirect guide, troubleshooting, registry guide
+
+9.4 Testing
+Unit: DHCP option parsing, iSCSI PDU, cache coherency, driver matching,
+writeback reset, junction creation, registry export/import
+
+Integration: boot client di VM (QEMU UEFI + TPM 2.0 + Secure Boot),
+verifikasi boot time, GameSave persistensi, redirect berfungsi
+
+Load test: 100+ client iSCSI
+
+10. ROADMAP
+Fase 1 — Core iSCSI + Cache (2–3 bulan)
+iSCSI multi-LUN + writeback, RAM cache (DashMap), config, unit test
+
+Fase 2 — Boot Services (1–2 bulan)
+DHCP, TFTP, iPXE HTTP (signed, IPv4-only), Boot Orchestrator
+
+Fase 3 — Driver, Image, Redirect (2–3 bulan)
+Driver Layer Manager, Golden Image Manager (versioned), Super User,
+Path Redirection (junction + registry), Agent client
+
+Fase 4 — API, Dashboard, Installer (2–3 bulan)
+REST API, Dashboard (Tauri/web), Inno Setup installer (Server/Client),
+Image Maker + self-uninstall
+
+Fase 5 — Load Balancing, Optimasi, Hardening (1–2 bulan)
+LVS/IPVS integration, boot time optimization (30–60 detik), load test,
+security hardening, code signing, VirusTotal, dokumentasi lengkap
+
+11. KRITERIA KEBERHASILAN
+✅ Client boot Windows 11 tanpa disk lokal via PXE + iSCSI
+
+✅ Boot time 30–60 detik dengan UEFI + Secure Boot + TPM 2.0
+
+✅ GameDisk (D:, E:) muncul di client, path sama dengan server
+
+✅ GameSave Disk (S:) persisten; Shared + Per-Client layer berfungsi
+
+✅ Game seperti Epic/Genshin/Steam mengingat status instalasi setelah reboot
+
+✅ Super User mode update golden image dengan Save/Discard
+
+✅ Driver NIC/GPU/chipset/HID di-inject otomatis berdasarkan HWID
+
+✅ Dashboard menampilkan hardware info client + tombol Select Physical Disk
+
+✅ Server melayani 500 client via load balancing
+
+✅ Installer memilih Server atau Client; Image Maker self-uninstall
+
+✅ Semua binary di-sign (placeholder), clean, no obfuscation
+
+✅ Branding "Arwan Diskless" + "Copyright (c) 2025 Arwan Sihombing"
+
+✅ Dokumentasi lengkap dan testing memadai
+
+12. CATATAN AKHIR
+Jangan membuat Image Maker GUI di fase 1 — fokus server + agent
+
+Jangan implementasi fitur di luar spesifikasi tanpa konfirmasi
+
+Gunakan referensi (Simple-Iscsi, Broom, pxe-np, quick-serve) sebagai
+panduan, implementasi sendiri sesuai kebutuhan
+
+Prioritaskan stabilitas dan performa boot
+
+Pastikan semua kode bisa di-build menjadi .exe di Windows dengan
+cargo build --release
+
+Semua file source harus memiliki header:
+// Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+
+Semua binary harus memiliki version info dengan CompanyName
+"Arwan Sihombing", ProductName "Arwan Diskless"
+
+═══════════════════════════════════════════════════════════════════════
+AKHIR PROMPT
+═══════════════════════════════════════════════════════════════════════
+
+text
+
+---
+
+## 📌 Cara Menggunakan Prompt Ini di Google AI Studio
+
+1. **Salin seluruh blok prompt** di atas.
+2. **Tempel ke Google AI Studio** sebagai system prompt / initial message.
+3. **Mulai dari Fase 1**: *"Mulai Fase 1: implementasi crate `arwandiskless-iscsi` dengan multi-LUN, writeback cache, dan DashMap. Berikan kode Rust lengkap."*
+4. **Iterasi per crate**: satu crate per request agar fokus.
+5. **Minta test** sebelum lanjut ke crate berikutnya.
+6. **Untuk installer**: minta setelah semua crate selesai, *"Buat Inno Setup script `arwan-diskless.iss` dengan halaman pilihan Server/Client."*
+
+## 💡 Catatan Penting untuk Anda
+
+- **Code signing certificate**: Anda **wajib** membeli ini (OV/EV dari DigiCert/Sectigo/GlobalSign, ~USD 200–400/tahun) agar installer tidak di-flag "unknown publisher" dan antivirus tidak false positive. Tanpa ini, "clean" tidak mungkin 100%.
+- **Registry**: aplikasi **tidak** bisa "membaca semua registry baru otomatis" — tetapi dengan **predefined paths + monitoring saat install**, semua game populer tercakup. Jika ada game niche yang butuh key khusus, admin tambah manual di dashboard.
+- **Save game roaming (v2)**: untuk skenario "main di PC 12, lanjut di PC 30", tambahkan fitur **SaveSlot** di fase 2 — user pilih nama slot (misal nomor HP), save disimpan di `S:\SaveSlots\<nama>\`, bisa diakses dari PC mana pun. Untuk v1, per-client isolation sudah cukup untuk warnet (online game pakai akun, offline save per-PC).

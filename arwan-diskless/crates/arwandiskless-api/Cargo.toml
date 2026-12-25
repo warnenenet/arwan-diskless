@@ -1,0 +1,25 @@
+# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+
+[package]
+name = "arwandiskless-api"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+arwandiskless-core = { path = "../arwandiskless-core" }
+arwandiskless-cache = { path = "../arwandiskless-cache" }
+arwandiskless-writeback = { path = "../arwandiskless-writeback" }
+arwandiskless-iscsi = { path = "../arwandiskless-iscsi" }
+arwandiskless-ipxe = { path = "../arwandiskless-ipxe" }
+arwandiskless-driver = { path = "../arwandiskless-driver" }
+arwandiskless-image = { path = "../arwandiskless-image" }
+arwandiskless-redirect = { path = "../arwandiskless-redirect" }
+arwandiskless-anticheat = { path = "../arwandiskless-anticheat" }
+arwandiskless-mount = { path = "../arwandiskless-mount" }
+axum.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tower-http.workspace = true

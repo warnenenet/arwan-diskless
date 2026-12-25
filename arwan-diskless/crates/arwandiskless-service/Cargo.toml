@@ -1,0 +1,35 @@
+# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+
+[package]
+name = "arwandiskless-service"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "arwandiskless-server"
+path = "src/main.rs"
+
+[dependencies]
+arwandiskless-core = { path = "../arwandiskless-core" }
+arwandiskless-cache = { path = "../arwandiskless-cache" }
+arwandiskless-writeback = { path = "../arwandiskless-writeback" }
+arwandiskless-dhcp = { path = "../arwandiskless-dhcp" }
+arwandiskless-tftp = { path = "../arwandiskless-tftp" }
+arwandiskless-iscsi = { path = "../arwandiskless-iscsi" }
+arwandiskless-anticheat = { path = "../arwandiskless-anticheat" }
+arwandiskless-mount = { path = "../arwandiskless-mount" }
+arwandiskless-api = { path = "../arwandiskless-api" }
+axum.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-service.workspace = true
+
+[build-dependencies]
+winres.workspace = true

@@ -1,0 +1,25 @@
+# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+# Arwan Diskless Client Agent configuration (placed at C:\ProgramData\ArwanDiskless\agent.toml)
+
+[branding]
+name = "Arwan Diskless"
+author = "Arwan Sihombing"
+copyright = "Copyright (c) 2025 Arwan Sihombing. All rights reserved."
+version = "1.0.0"
+
+[agent]
+server_url = "http://192.168.1.10:8080"
+heartbeat_interval_sec = 30
+log_path = "C:\\ProgramData\\ArwanDiskless\\logs\\agent.log"
+log_max_mb = 10
+log_max_files = 5
+
+[anticheat_readiness]
+enabled = true
+read_only = true
+check_tpm = true
+check_secure_boot = true
+check_vbs = true
+check_hvci = true
+check_iommu = true
+game_drive_warning = true

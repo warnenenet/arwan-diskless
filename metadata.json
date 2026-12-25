@@ -1,0 +1,6 @@
+{
+  "name": "RustBootServer",
+  "description": "Full Diskless Gaming Server control plane and native Windows fullstack Rust workspace for up to 500 UEFI/Secure Boot/TPM 2.0 clients.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
