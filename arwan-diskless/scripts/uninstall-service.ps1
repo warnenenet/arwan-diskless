@@ -1,4 +1,4 @@
-# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+﻿# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
 
 param(
     [string]$ServiceName = "ArwanDisklessServer",

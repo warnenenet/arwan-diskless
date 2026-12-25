@@ -1,4 +1,4 @@
-# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+﻿# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
 # Membuat Internal Root CA + Code Signing Certificate GRATIS (Self-Signed RSA 4096 / SHA-256)
 # Cocok untuk internal LAN/Warnet diskless (masukkan RootCA.cer ke Golden Image Windows 11).
 

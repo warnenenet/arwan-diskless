@@ -1,4 +1,4 @@
-# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+﻿# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
 
 param(
     [string]$BinaryPath = "C:\Program Files\ArwanDiskless\Server\arwandiskless-server.exe",

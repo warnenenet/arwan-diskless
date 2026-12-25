@@ -1,4 +1,4 @@
-# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+﻿# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
 # Memasang Public Root CA Arwan Diskless ke Windows client / Master Golden Image
 # agar binary self-signed dipercaya 100% tanpa peringatan "Unknown publisher" di seluruh PC warnet / LAN.
 

@@ -1,5 +1,5 @@
 ; Copyright (c) 2025 Arwan Sihombing. All rights reserved.
-; Inno Setup 6 Installer Script — Arwan Diskless (Production Hardened)
+; Inno Setup 6 Installer Script -- Arwan Diskless (Production Hardened)
 ; Uses sc.exe in [Code] Pascal Script (NO unsupported [Services] section).
 
 #ifndef BinDir
@@ -7,7 +7,7 @@
 #endif
 
 #define MyAppName "Arwan Diskless"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppPublisher "Arwan Sihombing"
 #define MyAppCopyright "Copyright (c) 2025 Arwan Sihombing. All rights reserved."
 #define MyAppURL "https://github.com/arwansihombing/arwan-diskless"

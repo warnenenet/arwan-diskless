@@ -139,7 +139,7 @@ app.get('/api/health', (_req, res) => {
   res.status(status === 'error' ? 503 : 200).json({
     status,
     brand: state.branding.product_name,
-    version: '1.0.0',
+    version: '1.0.1',
     uptime_sec: Math.floor((Date.now() - SERVER_STARTED_AT) / 1000),
     services: {
       dhcp: 'running',

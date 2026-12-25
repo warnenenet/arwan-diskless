@@ -1,4 +1,4 @@
-# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+﻿# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
 # Menandatangani file .exe / .dll menggunakan signtool.exe (mendukung PFX gratis self-signed
 # maupun sertifikat OV/EV berbayar di masa depan tanpa mengubah script).
 

@@ -5,7 +5,7 @@
 name = "Arwan Diskless"
 author = "Arwan Sihombing"
 copyright = "Copyright (c) 2025 Arwan Sihombing. All rights reserved."
-version = "1.0.0"
+version = "1.0.1"
 
 [agent]
 server_url = "http://192.168.1.10:8080"

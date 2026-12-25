@@ -32,6 +32,13 @@ pub struct GuardrailEvaluation {
     pub within_limit: bool,
 }
 
+impl GuardrailEvaluation {
+    /// Returns true when requested cache RAM stays within the configured guardrail limit.
+    pub fn is_ok(&self) -> bool {
+        self.within_limit
+    }
+}
+
 /// Validates that Image + Global Game + Write-Back RAM never exceeds `max_ram_percent` (capped 75%).
 pub fn validate_ram_guardrail(
     physical_ram_mb: u64,
@@ -242,8 +249,10 @@ mod tests {
     fn enforces_75_percent_ram_guardrail() {
         let ok = validate_ram_guardrail(65_536, 2_048, 36_864, 8_192, 75);
         assert!(ok.within_limit);
+        assert!(ok.is_ok());
         let over = validate_ram_guardrail(65_536, 4_096, 49_152, 8_192, 75);
         assert!(!over.within_limit);
+        assert!(!over.is_ok());
     }
 
     #[test]

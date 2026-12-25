@@ -1,7 +1,11 @@
-# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
-# Production fail-fast Windows build pipeline:
-#   version-sync check -> cargo build --release -> copy to bin\ -> signtool ->
-#   iscc.exe installer\arwan-diskless.iss -> signtool Setup.exe -> release zip.
+﻿# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+# Production fail-fast Windows build pipeline (v1.0.1):
+#   version-sync check -> VS 2022/18 vcvars64.bat -> cargo build --release ->
+#   copy to bin\ -> signtool -> iscc.exe installer\arwan-diskless.iss ->
+#   signtool Setup.exe -> dist\ArwanDiskless-v<ver>-<profile>.zip.
+#
+# Encoding requirement: Keep this file UTF-8 with BOM and pure ASCII inside strings/regex
+# so Windows PowerShell 5.1 parses it cleanly on every system locale.
 
 param(
     [ValidateSet("win10-11-x64", "win10-11-x86", "win7-8-x64", "win7-8-x86", "all")]
@@ -16,28 +20,94 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-Write-Host "=== Arwan Diskless — Production Build & Installer Pipeline ===" -ForegroundColor Cyan
+Write-Host "=== Arwan Diskless -- Production Build & Installer Pipeline ===" -ForegroundColor Cyan
 Write-Host "Copyright (c) 2025 Arwan Sihombing. All rights reserved.`n" -ForegroundColor DarkGray
 
-function Assert-Tool([string]$Name, [string[]]$FallbackPaths = @()) {
+function Assert-Tool {
+    param(
+        [string]$Name,
+        [string[]]$FallbackPaths = @(),
+        [string]$InstallHint = ""
+    )
     $cmd = Get-Command $Name -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
     foreach ($p in $FallbackPaths) {
         if (Test-Path $p) { return $p }
     }
-    throw "Required tool '$Name' not found. Build aborted (fail-fast)."
+    $hint = if ($InstallHint) { " Install hint: $InstallHint" } else { "" }
+    throw "Required tool '$Name' not found. Build aborted (fail-fast).$hint"
+}
+
+function Import-VisualStudioEnvironment {
+    # Detects Visual Studio Build Tools / Community (including VS 18 Community) via vswhere.exe
+    # and imports vcvars64.bat environment variables so rustc finds link.exe, INCLUDE, and LIB.
+    $vswhereCandidates = @()
+    if (${env:ProgramFiles(x86)}) {
+        $vswhereCandidates += Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    }
+    if ($env:ProgramFiles) {
+        $vswhereCandidates += Join-Path $env:ProgramFiles "Microsoft Visual Studio\Installer\vswhere.exe"
+    }
+
+    $vswhere = $vswhereCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $vswhere) {
+        Write-Warning "vswhere.exe not found. Continuing with default rustc linker lookup."
+        return
+    }
+
+    $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null | Select-Object -First 1
+    if (-not $vsPath) {
+        $vsPath = & $vswhere -latest -products * -property installationPath 2>$null | Select-Object -First 1
+    }
+    if (-not $vsPath) {
+        Write-Warning "Visual Studio installation with C++ tools not detected via vswhere.exe. Continuing with default rustc lookup."
+        return
+    }
+
+    $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+    if (-not (Test-Path $vcvars)) {
+        Write-Warning "vcvars64.bat not found at '$vcvars'. Continuing with default rustc lookup."
+        return
+    }
+
+    Write-Host "[i] Importing MSVC environment from: $vcvars" -ForegroundColor Gray
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $envLines = cmd.exe /d /s /c "call `"$vcvars`" >nul 2>&1 && set"
+        $exitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+
+    if ($exitCode -ne 0 -or -not $envLines) {
+        Write-Warning "Failed to load vcvars64.bat (exit $exitCode). Continuing with default rustc lookup."
+        return
+    }
+
+    foreach ($line in $envLines) {
+        $sep = $line.IndexOf("=")
+        if ($sep -gt 0) {
+            $key = $line.Substring(0, $sep)
+            $val = $line.Substring($sep + 1)
+            [System.Environment]::SetEnvironmentVariable($key, $val, "Process")
+        }
+    }
 }
 
 # 1. Fail-fast prerequisite checks
-$CargoExe = Assert-Tool "cargo.exe"
+$CargoExe = Assert-Tool -Name "cargo.exe" -FallbackPaths @(
+    (Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe")
+) -InstallHint "Install Rust via https://rustup.rs and reopen PowerShell."
+
 $IsccExe = $null
 $SignToolExe = $null
 
 if ($BuildInstaller) {
-    $IsccExe = Assert-Tool "iscc.exe" @(
+    $IsccExe = Assert-Tool -Name "iscc.exe" -FallbackPaths @(
         "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
         "C:\Program Files\Inno Setup 6\ISCC.exe"
-    )
+    ) -InstallHint "Install Inno Setup 6 (https://jrsoftware.org/isinfo.php) or add ISCC.exe to PATH."
 }
 
 $ResolvedCertPath = if ([System.IO.Path]::IsPathRooted($CertPath)) {
@@ -45,17 +115,28 @@ $ResolvedCertPath = if ([System.IO.Path]::IsPathRooted($CertPath)) {
 } else {
     Join-Path $PSScriptRoot $CertPath
 }
+if (-not (Test-Path $ResolvedCertPath) -and $CertPath -eq "signing\ArwanDiskless-CodeSign.pfx") {
+    $AltCertPath = Join-Path $PSScriptRoot "signing\certs\ArwanDiskless-CodeSign.pfx"
+    if (Test-Path $AltCertPath) {
+        $ResolvedCertPath = $AltCertPath
+    }
+}
 
 if ($RequireSigning -or -not [string]::IsNullOrWhiteSpace($CertPassword)) {
-    $SignToolExe = Assert-Tool "signtool.exe" @(
-        "C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64\signtool.exe",
-        "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe"
-    )
+    $SignToolCandidates = @()
+    $kitsRoot = "C:\Program Files (x86)\Windows Kits\10\bin"
+    if (Test-Path $kitsRoot) {
+        $SignToolCandidates = Get-ChildItem -Path $kitsRoot -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName "x64\signtool.exe" } |
+            Where-Object { Test-Path $_ }
+    }
+    $SignToolExe = Assert-Tool -Name "signtool.exe" -FallbackPaths $SignToolCandidates -InstallHint "Install Windows 10/11 SDK (Signing Tools for Desktop Apps)."
     if (-not (Test-Path $ResolvedCertPath)) {
-        throw "Code signing certificate not found at '$ResolvedCertPath'. Build aborted (fail-fast)."
+        throw "Code signing certificate not found at '$ResolvedCertPath' (expected signing\ArwanDiskless-CodeSign.pfx or signing\certs\ArwanDiskless-CodeSign.pfx). Run signing\create-self-signed-cert.ps1 first or pass -CertPath."
     }
     if ([string]::IsNullOrWhiteSpace($CertPassword)) {
-        throw "CertPassword is required when signing is enabled."
+        throw "CertPassword is required when signing is enabled (-RequireSigning)."
     }
 }
 
@@ -78,6 +159,9 @@ if ($IssFile -match '(?m)^\[Services\]') {
     throw "Invalid [Services] section detected in installer/arwan-diskless.iss! Use sc.exe inside [Code]."
 }
 
+# 3. Load Visual Studio C++ linker environment (supports VS 2022 & VS 18 Community)
+Import-VisualStudioEnvironment
+
 $DistDir = Join-Path $PSScriptRoot "dist"
 $BinStageDir = Join-Path $PSScriptRoot "bin"
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
@@ -86,30 +170,70 @@ New-Item -ItemType Directory -Force -Path $BinStageDir | Out-Null
 $Packages = @("arwandiskless-service", "arwandiskless-agent", "arwandiskless-imagemaker")
 $BinNames = @("arwandiskless-server.exe", "arwandiskless-agent.exe", "arwandiskless-imagemaker.exe")
 
-function Invoke-SignFiles([string[]]$Files) {
+function Invoke-SignFiles {
+    param([string[]]$Files)
     if (-not $SignToolExe) {
-        Write-Warning "Skipping Authenticode signing (no -CertPassword/-RequireSigning supplied)."
+        Write-Warning "Skipping Authenticode signing (no -CertPassword / -RequireSigning supplied)."
         return
     }
     foreach ($f in $Files) {
         Write-Host "[+] Signing $f" -ForegroundColor Magenta
-        & $SignToolExe sign /f $ResolvedCertPath /p $CertPassword /fd SHA256 /tr $TimestampUrl /td SHA256 $f
-        if ($LASTEXITCODE -ne 0) { throw "signtool.exe failed for $f (exit $LASTEXITCODE)." }
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            & $SignToolExe sign /f $ResolvedCertPath /p $CertPassword /fd SHA256 /tr $TimestampUrl /td SHA256 $f
+            $signExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+        if ($signExit -ne 0) {
+            throw "signtool.exe failed for $f (exit $signExit)."
+        }
     }
 }
 
-function Build-Target([string]$Triple, [bool]$UseNightlyBuildStd) {
+function Invoke-CargoBuild {
+    param([string[]]$CargoArgs, [string]$Triple)
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $output = @()
+    try {
+        $output = & $CargoExe @CargoArgs 2>&1
+        $buildExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+
+    if ($buildExit -ne 0) {
+        Write-Host "`n[ERROR] cargo build failed for $Triple (exit $buildExit). Last 30 lines:" -ForegroundColor Red
+        $tail = $output | Select-Object -Last 30
+        foreach ($line in $tail) {
+            Write-Host "  $line" -ForegroundColor DarkRed
+        }
+        throw "cargo build failed for $Triple (exit $buildExit)."
+    }
+}
+
+function Build-Target {
+    param([string]$Triple, [bool]$UseNightlyBuildStd)
     Write-Host "[+] Building release binaries for target: $Triple (+crt-static)" -ForegroundColor Yellow
     $PkgArgs = @()
     foreach ($p in $Packages) { $PkgArgs += "-p"; $PkgArgs += $p }
 
     if ($UseNightlyBuildStd) {
-        & $CargoExe +nightly build --release -Z build-std=std,panic_abort --target $Triple @PkgArgs
+        $cargoArgs = @("+nightly", "build", "--release", "-Z", "build-std=std,panic_abort", "--target", $Triple) + $PkgArgs
+        Invoke-CargoBuild -CargoArgs $cargoArgs -Triple $Triple
     } else {
-        rustup target add $Triple | Out-Null
-        & $CargoExe build --release --target $Triple @PkgArgs
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            & rustup target add $Triple 2>&1 | Out-Null
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+        $cargoArgs = @("build", "--release", "--target", $Triple) + $PkgArgs
+        Invoke-CargoBuild -CargoArgs $cargoArgs -Triple $Triple
     }
-    if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $Triple (exit $LASTEXITCODE)." }
 
     $TargetOut = Join-Path $DistDir $Triple
     New-Item -ItemType Directory -Force -Path $TargetOut | Out-Null
@@ -117,7 +241,9 @@ function Build-Target([string]$Triple, [bool]$UseNightlyBuildStd) {
 
     foreach ($bin in $BinNames) {
         $src = Join-Path $PSScriptRoot "target\$Triple\release\$bin"
-        if (-not (Test-Path $src)) { throw "Expected binary missing: $src" }
+        if (-not (Test-Path $src)) {
+            throw "Expected binary missing: $src"
+        }
         $dstTarget = Join-Path $TargetOut $bin
         $dstBin = Join-Path $BinStageDir $bin
         Copy-Item $src $dstTarget -Force
@@ -128,8 +254,7 @@ function Build-Target([string]$Triple, [bool]$UseNightlyBuildStd) {
     Copy-Item (Join-Path $PSScriptRoot "config.toml") $TargetOut -Force
     Copy-Item (Join-Path $PSScriptRoot "config\agent.toml") $TargetOut -Force
 
-    Invoke-SignFiles $StagedBins
-    # Copy signed binaries back into target output dir
+    Invoke-SignFiles -Files $StagedBins
     foreach ($bin in $BinNames) {
         Copy-Item (Join-Path $BinStageDir $bin) (Join-Path $TargetOut $bin) -Force
     }
@@ -139,32 +264,43 @@ function Build-Target([string]$Triple, [bool]$UseNightlyBuildStd) {
 
 $LastOut = ""
 switch ($TargetProfile) {
-    "win10-11-x64" { $LastOut = Build-Target "x86_64-pc-windows-msvc" $false }
-    "win10-11-x86" { $LastOut = Build-Target "i686-pc-windows-msvc" $false }
-    "win7-8-x64"   { $LastOut = Build-Target "x86_64-win7-windows-msvc" $true }
-    "win7-8-x86"   { $LastOut = Build-Target "i686-win7-windows-msvc" $true }
+    "win10-11-x64" { $LastOut = Build-Target -Triple "x86_64-pc-windows-msvc" -UseNightlyBuildStd $false }
+    "win10-11-x86" { $LastOut = Build-Target -Triple "i686-pc-windows-msvc" -UseNightlyBuildStd $false }
+    "win7-8-x64"   { $LastOut = Build-Target -Triple "x86_64-win7-windows-msvc" -UseNightlyBuildStd $true }
+    "win7-8-x86"   { $LastOut = Build-Target -Triple "i686-win7-windows-msvc" -UseNightlyBuildStd $true }
     "all" {
-        $LastOut = Build-Target "x86_64-pc-windows-msvc" $false
-        Build-Target "i686-pc-windows-msvc" $false | Out-Null
+        $LastOut = Build-Target -Triple "x86_64-pc-windows-msvc" -UseNightlyBuildStd $false
+        Build-Target -Triple "i686-pc-windows-msvc" -UseNightlyBuildStd $false | Out-Null
     }
 }
 
 if ($BuildInstaller) {
     Write-Host "`n[+] Compiling ArwanDiskless-Setup.exe via Inno Setup..." -ForegroundColor Cyan
-    & $IsccExe "/DBinDir=$BinStageDir" (Join-Path $PSScriptRoot "installer\arwan-diskless.iss")
-    if ($LASTEXITCODE -ne 0) { throw "iscc.exe failed (exit $LASTEXITCODE)." }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $IsccExe "/DBinDir=$BinStageDir" (Join-Path $PSScriptRoot "installer\arwan-diskless.iss")
+        $isccExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    if ($isccExit -ne 0) {
+        throw "iscc.exe failed (exit $isccExit)."
+    }
 
     $SetupExe = Join-Path $DistDir "ArwanDiskless-Setup.exe"
-    if (-not (Test-Path $SetupExe)) { throw "Expected installer missing: $SetupExe" }
-    Invoke-SignFiles @($SetupExe)
+    if (-not (Test-Path $SetupExe)) {
+        throw "Expected installer missing: $SetupExe"
+    }
+    Invoke-SignFiles -Files @($SetupExe)
 
-    $ZipOut = Join-Path $DistDir "ArwanDiskless-$VerCargo-Release.zip"
+    $ZipOut = Join-Path $DistDir "ArwanDiskless-v$VerCargo-$TargetProfile.zip"
     if (Test-Path $ZipOut) { Remove-Item $ZipOut -Force }
     Compress-Archive -Path @($SetupExe, (Join-Path $PSScriptRoot "config.toml"), (Join-Path $PSScriptRoot "config\agent.toml"), (Join-Path $PSScriptRoot "docs")) -DestinationPath $ZipOut -Force
     Write-Host "[OK] Release archive created: $ZipOut" -ForegroundColor Green
 }
 
 if ($RunVirusTotalNotice) {
-    Write-Host "`n[i] Opsional: Upload ArwanDiskless-Setup.exe ke https://www.virustotal.com untuk verifikasi 0 false-positive." -ForegroundColor DarkGray
+    Write-Host "`n[i] Optional: Upload ArwanDiskless-Setup.exe to https://www.virustotal.com to verify 0 false-positives." -ForegroundColor DarkGray
 }
-Write-Host "`n[OK] Clean build complete (no injection, no obfuscation, no packing)." -ForegroundColor Green
+Write-Host "`n[OK] Clean build v$VerCargo complete (no injection, no obfuscation, no packing)." -ForegroundColor Green
