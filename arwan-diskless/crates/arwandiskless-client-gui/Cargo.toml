@@ -1,0 +1,22 @@
+# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
+
+[package]
+name = "arwandiskless-client-gui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "arwandiskless-client"
+path = "src/main.rs"
+
+[dependencies]
+arwandiskless-core = { path = "../arwandiskless-core" }
+arwandiskless-anticheat = { path = "../arwandiskless-anticheat" }
+eframe.workspace = true
+anyhow.workspace = true
+
+[build-dependencies]
+winres.workspace = true

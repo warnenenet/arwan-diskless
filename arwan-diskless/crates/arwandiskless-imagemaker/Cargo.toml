@@ -20,6 +20,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 anyhow.workspace = true
+eframe.workspace = true
 
 [build-dependencies]
 winres.workspace = true

@@ -1,5 +1,6 @@
 ; Copyright (c) 2025 Arwan Sihombing. All rights reserved.
-; Inno Setup 6 Installer Script -- Arwan Diskless (Production Hardened)
+; Inno Setup 6 Installer Script -- Arwan Diskless v1.0.2 (Native Desktop GUI)
+; Zero browser, zero localhost shortcuts. All shortcuts launch native .exe binaries.
 ; Uses sc.exe in [Code] Pascal Script (NO unsupported [Services] section).
 
 #ifndef BinDir
@@ -7,7 +8,7 @@
 #endif
 
 #define MyAppName "Arwan Diskless"
-#define MyAppVersion "1.0.1"
+#define MyAppVersion "1.0.2"
 #define MyAppPublisher "Arwan Sihombing"
 #define MyAppCopyright "Copyright (c) 2025 Arwan Sihombing. All rights reserved."
 #define MyAppURL "https://github.com/arwansihombing/arwan-diskless"
@@ -23,8 +24,10 @@ VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
-VersionInfoDescription={#MyAppName} Production Installer
+VersionInfoDescription={#MyAppName} Native GUI Installer
 VersionInfoCopyright={#MyAppCopyright}
+SetupIconFile=..\assets\arwandiskless.ico
+UninstallDisplayIcon={app}\assets\arwandiskless.ico
 DefaultDirName={autopf}\ArwanDiskless
 DefaultGroupName={#MyAppName}
 OutputDir=..\dist
@@ -41,13 +44,16 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Dirs]
 Name: "{commonappdata}\ArwanDiskless\logs"
+Name: "{app}\assets"
 Name: "{app}\Server"; Check: IsServerMode
-Name: "{app}\Server\dashboard"; Check: IsServerMode
 Name: "{app}\Agent"; Check: IsClientMode
 Name: "C:\ArwanImageMaker"; Check: IsClientMode
 
 [Files]
-; --- MODE SERVER SIDE (Tidak menginstal Agent atau Image Maker) ---
+; Shared icon asset
+Source: "..\assets\arwandiskless.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
+
+; --- MODE SERVER SIDE (Service + Native Desktop GUI in single .exe) ---
 Source: "{#BinDir}\arwandiskless-server.exe"; DestDir: "{app}\Server"; Flags: ignoreversion; Check: IsServerMode
 Source: "..\config.toml"; DestDir: "{commonappdata}\ArwanDiskless"; Flags: onlyifdoesntexist; Check: IsServerMode
 Source: "..\docs\*.md"; DestDir: "{app}\Server\docs"; Flags: ignoreversion; Check: IsServerMode
@@ -56,18 +62,28 @@ Source: "..\scripts\uninstall-service.ps1"; DestDir: "{app}\Server\scripts"; Fla
 Source: "..\scripts\tpm-maintenance.ps1"; DestDir: "{app}\Server\scripts"; Flags: ignoreversion; Check: IsServerMode
 Source: "..\signing\ArwanDiskless-RootCA.cer"; DestDir: "{commonappdata}\ArwanDiskless\certs"; Flags: ignoreversion skipifsourcedoesntexist; Check: IsServerMode
 
-; --- MODE CLIENT SIDE (Agent terpisah dari C:\ArwanImageMaker agar self-uninstall aman) ---
+; --- MODE CLIENT SIDE (Agent Service + Client GUI + Image Maker GUI) ---
 Source: "{#BinDir}\arwandiskless-agent.exe"; DestDir: "{app}\Agent"; Flags: ignoreversion; Check: IsClientMode
+Source: "{#BinDir}\arwandiskless-client.exe"; DestDir: "{app}\Agent"; Flags: ignoreversion; Check: IsClientMode
 Source: "..\config\agent.toml"; DestDir: "{commonappdata}\ArwanDiskless"; Flags: onlyifdoesntexist; Check: IsClientMode
 Source: "..\scripts\tpm-maintenance.ps1"; DestDir: "{app}\Agent\scripts"; Flags: ignoreversion; Check: IsClientMode
 Source: "..\signing\ArwanDiskless-RootCA.cer"; DestDir: "{commonappdata}\ArwanDiskless\certs"; Flags: ignoreversion skipifsourcedoesntexist; Check: IsClientMode
 Source: "{#BinDir}\arwandiskless-imagemaker.exe"; DestDir: "C:\ArwanImageMaker"; Flags: ignoreversion; Check: IsClientMode
 
 [Icons]
-Name: "{group}\Arwan Diskless Dashboard"; Filename: "http://localhost:8080"; Check: IsServerMode
-Name: "{group}\Arwan Diskless Health Check"; Filename: "http://localhost:8080/api/health"; Check: IsServerMode
-Name: "{group}\Arwan Image Maker"; Filename: "C:\ArwanImageMaker\arwandiskless-imagemaker.exe"; Check: IsClientMode
-Name: "{group}\Uninstall Arwan Diskless"; Filename: "{uninstallexe}"
+; Server Side shortcuts (Desktop + Start Menu -> native GUI .exe, NO browser/localhost)
+Name: "{commondesktop}\Arwan Diskless Server"; Filename: "{app}\Server\arwandiskless-server.exe"; IconFilename: "{app}\assets\arwandiskless.ico"; Check: IsServerMode
+Name: "{group}\Arwan Diskless Server"; Filename: "{app}\Server\arwandiskless-server.exe"; IconFilename: "{app}\assets\arwandiskless.ico"; Check: IsServerMode
+Name: "{group}\Arwan Diskless Dashboard"; Filename: "{app}\Server\arwandiskless-server.exe"; IconFilename: "{app}\assets\arwandiskless.ico"; Check: IsServerMode
+
+; Client Side shortcuts (Desktop + Start Menu -> native GUI .exe)
+Name: "{commondesktop}\Arwan Image Maker"; Filename: "C:\ArwanImageMaker\arwandiskless-imagemaker.exe"; IconFilename: "{app}\assets\arwandiskless.ico"; Check: IsClientMode
+Name: "{commondesktop}\Arwan Diskless Client"; Filename: "{app}\Agent\arwandiskless-client.exe"; IconFilename: "{app}\assets\arwandiskless.ico"; Check: IsClientMode
+Name: "{group}\Arwan Image Maker"; Filename: "C:\ArwanImageMaker\arwandiskless-imagemaker.exe"; IconFilename: "{app}\assets\arwandiskless.ico"; Check: IsClientMode
+Name: "{group}\Arwan Diskless Client"; Filename: "{app}\Agent\arwandiskless-client.exe"; IconFilename: "{app}\assets\arwandiskless.ico"; Check: IsClientMode
+
+; Uninstall shortcut (both modes)
+Name: "{group}\Arwan Diskless Uninstall"; Filename: "{uninstallexe}"; IconFilename: "{app}\assets\arwandiskless.ico"
 
 [Run]
 ; --- Firewall Inbound & Outbound kondisional (Server Side saja) ---
@@ -83,8 +99,9 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""A
 ; --- Pasang Root CA internal jika file tersedia ---
 Filename: "{sys}\certutil.exe"; Parameters: "-addstore -f ""Root"" ""{commonappdata}\ArwanDiskless\certs\ArwanDiskless-RootCA.cer"""; Flags: runhidden waituntilterminated; Check: HasRootCert
 
-; --- Opsi jalankan Image Maker setelah instalasi Client ---
-Filename: "C:\ArwanImageMaker\arwandiskless-imagemaker.exe"; Description: "Jalankan Arwan Image Maker sekarang (self-uninstall aman setelah upload sukses)"; Flags: nowait postinstall skipifsilent; Check: IsClientMode
+; --- Optional auto-launch native GUI on finish page ---
+Filename: "{app}\Server\arwandiskless-server.exe"; Description: "Launch Arwan Diskless Server"; Flags: nowait postinstall skipifsilent; Check: IsServerMode
+Filename: "C:\ArwanImageMaker\arwandiskless-imagemaker.exe"; Description: "Launch Arwan Image Maker"; Flags: nowait postinstall skipifsilent; Check: IsClientMode
 
 [UninstallRun]
 Filename: "{sys}\sc.exe"; Parameters: "stop ArwanDisklessServer"; Flags: runhidden; RunOnceId: "StopServerSvc"
@@ -100,6 +117,13 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""ArwanDiskless API Dashboard In"""; Flags: runhidden; RunOnceId: "DelFwApiIn"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""ArwanDiskless API Dashboard Out"""; Flags: runhidden; RunOnceId: "DelFwApiOut"
 
+[UninstallDelete]
+Type: filesandordirs; Name: "C:\ArwanImageMaker"
+Type: filesandordirs; Name: "{app}"
+
+[Messages]
+FinishedLabel=Arwan Diskless terinstall. Buka aplikasi langsung dari Desktop atau Start Menu (tanpa browser, tanpa localhost).
+
 [Code]
 var
   ModePage: TInputOptionWizardPage;
@@ -110,8 +134,8 @@ begin
     'Pilih Mode Instalasi', 'Server Side atau Client Side',
     'Pilih mode instalasi Arwan Diskless:',
     True, False);
-  ModePage.Add('Server Side (DHCP, TFTP, iPXE, iSCSI, Dashboard, API, Anti-Cheat Readiness)');
-  ModePage.Add('Client Side (Agent + Image Maker, self-uninstall setelah upload)');
+  ModePage.Add('Server Side (Windows Service + Native Desktop GUI Server)');
+  ModePage.Add('Client Side (Agent Service + Client GUI + Image Maker GUI)');
   ModePage.Values[0] := True;
 end;
 
@@ -147,7 +171,7 @@ begin
   RunSc('delete ArwanDisklessServer');
   RunSc('create ArwanDisklessServer binPath= "\"' + ExePath + '\" --service"' +
         ' start= auto DisplayName= "Arwan Diskless Server" obj= LocalSystem');
-  RunSc('description ArwanDisklessServer "Arwan Diskless Production Server Service"');
+  RunSc('description ArwanDisklessServer "Arwan Diskless Production Server Service (Named Pipe IPC)"');
   RunSc('config ArwanDisklessServer depend= Tcpip/Dhcp/LanmanWorkstation');
   RunSc('failure ArwanDisklessServer reset= 86400 actions= restart/5000/restart/5000/restart/5000');
   RunSc('start ArwanDisklessServer');
@@ -176,5 +200,25 @@ begin
       ConfigureServerService
     else if IsClientMode then
       ConfigureClientService;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ConfigDir: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    ConfigDir := ExpandConstant('{commonappdata}\ArwanDiskless');
+    if DirExists(ConfigDir) then
+    begin
+      if MsgBox('Hapus juga konfigurasi dan log di ' + ConfigDir + '? (Root CA tetap disimpan agar binary lain tetap dipercaya.)',
+                mbConfirmation, MB_YESNO) = IDYES then
+      begin
+        DelTree(ConfigDir + '\logs', True, True, True);
+        DeleteFile(ConfigDir + '\config.toml');
+        DeleteFile(ConfigDir + '\agent.toml');
+      end;
+    end;
   end;
 end;

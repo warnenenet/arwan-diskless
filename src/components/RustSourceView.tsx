@@ -75,7 +75,7 @@ export function RustSourceView() {
       <div className="border-b border-slate-200 pb-5">
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Arwan Diskless — Source Fullstack Rust Native</h1>
         <p className="mt-1 text-sm text-slate-600">
-          Workspace Cargo lengkap 16 crate (termasuk <span className="font-mono text-xs text-slate-800">arwandiskless-anticheat</span>, <span className="font-mono text-xs text-slate-800">arwandiskless-mount</span>, <span className="font-mono text-xs text-slate-800">arwandiskless-redirect</span>, <span className="font-mono text-xs text-slate-800">arwandiskless-agent</span>) &amp; 11 dokumen produksi dengan copyright <span className="font-medium text-slate-800">Arwan Sihombing</span>.
+          Workspace Cargo v1.0.2 lengkap 17 crate (termasuk <span className="font-mono text-xs text-slate-800">arwandiskless-client-gui</span>, <span className="font-mono text-xs text-slate-800">arwandiskless-service</span> GUI+tray, <span className="font-mono text-xs text-slate-800">arwandiskless-anticheat</span>, Named Pipe IPC) &amp; 11 dokumen produksi — copyright <span className="font-medium text-slate-800">Arwan Sihombing</span>.
         </p>
       </div>
 

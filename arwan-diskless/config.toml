@@ -4,7 +4,7 @@
 name = "Arwan Diskless"
 author = "Arwan Sihombing"
 copyright = "Copyright (c) 2025 Arwan Sihombing. All rights reserved."
-version = "1.0.1"
+version = "1.0.2"
 
 [server]
 name = "ArwanDiskless-01"

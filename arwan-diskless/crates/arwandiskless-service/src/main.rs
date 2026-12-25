@@ -1,10 +1,17 @@
 // Copyright (c) 2025 Arwan Sihombing. All rights reserved.
 
 //! Arwan Diskless server binary entrypoint (`arwandiskless-server.exe`).
-//! Supports `--service` mode via `windows-service` (`ArwanDisklessServer`) with
-//! auto-start, recovery policy (3x/5s via sc.exe), and 10 MB / 5-file rotating logs.
+//! Dual-mode executable (zero browser, zero localhost required for users):
+//! - `--service`: Windows Service (`ArwanDisklessServer`) exposing Named Pipe IPC
+//!   `\\.\pipe\arwandiskless-server` plus optional Axum HTTP API for external scripting.
+//! - no arguments: Launches native pure-Rust desktop GUI (`eframe`/`egui`) with tray icon.
 
-use arwandiskless_api::{build_router, ApiState};
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod gui;
+mod tray;
+
+use arwandiskless_api::{build_router, run_named_pipe_server, ApiState, PIPE_NAME};
 use arwandiskless_cache::LockFreeCache;
 use arwandiskless_core::{append_rotating_log, AppConfig, APP_NAME, APP_VERSION, COPYRIGHT_NOTICE};
 use arwandiskless_writeback::WritebackEngine;
@@ -31,7 +38,7 @@ async fn run_server(mut shutdown_rx: watch::Receiver<bool>) -> anyhow::Result<()
             AppConfig::default()
         });
 
-    log_event(&format!("{} v{} starting — {}", APP_NAME, APP_VERSION, COPYRIGHT_NOTICE));
+    log_event(&format!("{} v{} starting -- {}", APP_NAME, APP_VERSION, COPYRIGHT_NOTICE));
     let addr: SocketAddr = format!("0.0.0.0:{}", cfg.server.api_port).parse()?;
 
     let cache = Arc::new(LockFreeCache::new(
@@ -50,9 +57,20 @@ async fn run_server(mut shutdown_rx: watch::Receiver<bool>) -> anyhow::Result<()
         load_balancer_enabled: false,
     };
 
+    // Start Windows Named Pipe IPC server for the native desktop GUI
+    let pipe_state = state.clone();
+    let pipe_shutdown = shutdown_rx.clone();
+    let pipe_handle = tokio::spawn(async move {
+        log_event(&format!("Named Pipe IPC listening on {PIPE_NAME}"));
+        if let Err(e) = run_named_pipe_server(pipe_state, pipe_shutdown).await {
+            log_event(&format!("Named Pipe IPC server error: {e}"));
+        }
+    });
+
+    // Optional Axum HTTP API retained strictly for external scripting / integration
     let app = build_router(state);
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    log_event(&format!("{} API & /api/health listening on http://{}", APP_NAME, addr));
+    log_event(&format!("Optional scripting API listening on http://{addr}"));
 
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
@@ -60,6 +78,8 @@ async fn run_server(mut shutdown_rx: watch::Receiver<bool>) -> anyhow::Result<()
             log_event("Shutdown signal received, stopping Arwan Diskless server cleanly.");
         })
         .await?;
+
+    let _ = pipe_handle.await;
     Ok(())
 }
 
@@ -114,8 +134,7 @@ mod win_svc {
             process_id: None,
         });
 
-        let rt = tokio::runtime::Runtime::new();
-        if let Ok(rt) = rt {
+        if let Ok(rt) = tokio::runtime::Runtime::new() {
             if let Err(e) = rt.block_on(run_server(shutdown_rx)) {
                 log_event(&format!("Server service exited with error: {e}"));
             }
@@ -134,20 +153,35 @@ mod win_svc {
 }
 
 fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
+    let args: Vec<String> = std::env::args().collect();
+    let service_mode = args.iter().any(|a| a == "--service");
+    let headless_mode = args.iter().any(|a| a == "--headless");
 
-    let service_mode = std::env::args().any(|a| a == "--service");
     if service_mode {
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .init();
+
         #[cfg(windows)]
         return win_svc::start_dispatcher();
 
         #[cfg(not(windows))]
-        log_event("--service flag passed on non-Windows host; running in foreground.");
+        {
+            let (_tx, rx) = watch::channel(false);
+            let rt = tokio::runtime::Runtime::new()?;
+            return rt.block_on(run_server(rx));
+        }
     }
 
-    let (_tx, rx) = watch::channel(false);
-    let rt = tokio::runtime::Runtime::new()?;
-    rt.block_on(run_server(rx))
+    if headless_mode {
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .init();
+        let (_tx, rx) = watch::channel(false);
+        let rt = tokio::runtime::Runtime::new()?;
+        return rt.block_on(run_server(rx));
+    }
+
+    // Default (double-click from Desktop / Start Menu): launch pure-Rust native GUI
+    gui::run_server_gui()
 }

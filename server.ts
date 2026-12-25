@@ -139,7 +139,7 @@ app.get('/api/health', (_req, res) => {
   res.status(status === 'error' ? 503 : 200).json({
     status,
     brand: state.branding.product_name,
-    version: '1.0.1',
+    version: '1.0.2',
     uptime_sec: Math.floor((Date.now() - SERVER_STARTED_AT) / 1000),
     services: {
       dhcp: 'running',
@@ -796,6 +796,14 @@ app.get('/api/workspace/file', (req, res) => {
   const full = resolveRustFileSafe(rel);
   if (!full) {
     res.status(404).json({ error: 'File Rust workspace tidak ditemukan.' });
+    return;
+  }
+  if (rel.toLowerCase().endsWith('.ico')) {
+    const stat = fs.statSync(full);
+    res.json({
+      path: rel,
+      content: `[Binary Windows Icon: ${rel} — ${stat.size} bytes, multi-size 16/32/48/256 px PNG-in-ICO]`,
+    });
     return;
   }
   const content = fs.readFileSync(full, 'utf8');

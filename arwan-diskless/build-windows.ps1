@@ -1,7 +1,7 @@
 ﻿# Copyright (c) 2025 Arwan Sihombing. All rights reserved.
-# Production fail-fast Windows build pipeline (v1.0.1):
-#   version-sync check -> VS 2022/18 vcvars64.bat -> cargo build --release ->
-#   copy to bin\ -> signtool -> iscc.exe installer\arwan-diskless.iss ->
+# Production fail-fast Windows build pipeline (v1.0.2 - Native Desktop GUI):
+#   version-sync check -> VS 2022/18 vcvars64.bat -> cargo build --release (4 binaries) ->
+#   copy to bin\ -> signtool (all 4) -> iscc.exe installer\arwan-diskless.iss ->
 #   signtool Setup.exe -> dist\ArwanDiskless-v<ver>-<profile>.zip.
 #
 # Encoding requirement: Keep this file UTF-8 with BOM and pure ASCII inside strings/regex
@@ -20,7 +20,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-Write-Host "=== Arwan Diskless -- Production Build & Installer Pipeline ===" -ForegroundColor Cyan
+Write-Host "=== Arwan Diskless v1.0.2 -- Native GUI Build & Installer Pipeline ===" -ForegroundColor Cyan
 Write-Host "Copyright (c) 2025 Arwan Sihombing. All rights reserved.`n" -ForegroundColor DarkGray
 
 function Assert-Tool {
@@ -167,8 +167,9 @@ $BinStageDir = Join-Path $PSScriptRoot "bin"
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 New-Item -ItemType Directory -Force -Path $BinStageDir | Out-Null
 
-$Packages = @("arwandiskless-service", "arwandiskless-agent", "arwandiskless-imagemaker")
-$BinNames = @("arwandiskless-server.exe", "arwandiskless-agent.exe", "arwandiskless-imagemaker.exe")
+# All 4 native binaries (server dual-mode, agent service, client GUI, image maker GUI)
+$Packages = @("arwandiskless-service", "arwandiskless-agent", "arwandiskless-client-gui", "arwandiskless-imagemaker")
+$BinNames = @("arwandiskless-server.exe", "arwandiskless-agent.exe", "arwandiskless-client.exe", "arwandiskless-imagemaker.exe")
 
 function Invoke-SignFiles {
     param([string[]]$Files)
@@ -181,7 +182,7 @@ function Invoke-SignFiles {
         $prevEap = $ErrorActionPreference
         $ErrorActionPreference = "Continue"
         try {
-            & $SignToolExe sign /f $ResolvedCertPath /p $CertPassword /fd SHA256 /tr $TimestampUrl /td SHA256 $f
+            & $SignToolExe sign /a /fd SHA256 /f $ResolvedCertPath /p $CertPassword /tr $TimestampUrl /td SHA256 $f
             $signExit = $LASTEXITCODE
         } finally {
             $ErrorActionPreference = $prevEap
@@ -216,7 +217,7 @@ function Invoke-CargoBuild {
 
 function Build-Target {
     param([string]$Triple, [bool]$UseNightlyBuildStd)
-    Write-Host "[+] Building release binaries for target: $Triple (+crt-static)" -ForegroundColor Yellow
+    Write-Host "[+] Building 4 release binaries for target: $Triple (+crt-static)" -ForegroundColor Yellow
     $PkgArgs = @()
     foreach ($p in $Packages) { $PkgArgs += "-p"; $PkgArgs += $p }
 
@@ -258,7 +259,7 @@ function Build-Target {
     foreach ($bin in $BinNames) {
         Copy-Item (Join-Path $BinStageDir $bin) (Join-Path $TargetOut $bin) -Force
     }
-    Write-Host "    [OK] Staged & ready in $BinStageDir and $TargetOut" -ForegroundColor Green
+    Write-Host "    [OK] All 4 binaries staged in $BinStageDir and $TargetOut" -ForegroundColor Green
     return $TargetOut
 }
 
@@ -294,13 +295,31 @@ if ($BuildInstaller) {
     }
     Invoke-SignFiles -Files @($SetupExe)
 
+    $ArchiveItems = @(
+        $SetupExe,
+        $BinStageDir,
+        (Join-Path $PSScriptRoot "config.toml"),
+        (Join-Path $PSScriptRoot "config\agent.toml"),
+        (Join-Path $PSScriptRoot "docs"),
+        (Join-Path $PSScriptRoot "installer"),
+        (Join-Path $PSScriptRoot "assets"),
+        (Join-Path $PSScriptRoot "signing\install-root-ca-client.ps1")
+    )
+    $CertsDir = Join-Path $PSScriptRoot "signing\certs"
+    if (Test-Path $CertsDir) {
+        $ArchiveItems += $CertsDir
+    }
+    if (Test-Path $ResolvedCertPath) {
+        $ArchiveItems += $ResolvedCertPath
+    }
+
     $ZipOut = Join-Path $DistDir "ArwanDiskless-v$VerCargo-$TargetProfile.zip"
     if (Test-Path $ZipOut) { Remove-Item $ZipOut -Force }
-    Compress-Archive -Path @($SetupExe, (Join-Path $PSScriptRoot "config.toml"), (Join-Path $PSScriptRoot "config\agent.toml"), (Join-Path $PSScriptRoot "docs")) -DestinationPath $ZipOut -Force
+    Compress-Archive -Path ($ArchiveItems | Select-Object -Unique) -DestinationPath $ZipOut -Force
     Write-Host "[OK] Release archive created: $ZipOut" -ForegroundColor Green
 }
 
 if ($RunVirusTotalNotice) {
     Write-Host "`n[i] Optional: Upload ArwanDiskless-Setup.exe to https://www.virustotal.com to verify 0 false-positives." -ForegroundColor DarkGray
 }
-Write-Host "`n[OK] Clean build v$VerCargo complete (no injection, no obfuscation, no packing)." -ForegroundColor Green
+Write-Host "`n[OK] Clean build v$VerCargo complete (4 native GUI/service binaries, no injection, no obfuscation)." -ForegroundColor Green

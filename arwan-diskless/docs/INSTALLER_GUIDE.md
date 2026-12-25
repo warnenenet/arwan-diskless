@@ -1,31 +1,33 @@
-# Arwan Diskless — Installer Guide (`ArwanDiskless-Setup.exe`)
+# Arwan Diskless — Installer Guide (`ArwanDiskless-Setup.exe`, v1.0.2)
 
 Copyright (c) 2025 Arwan Sihombing. All rights reserved.
 
-## 1. Perbaikan `[Services]` → `sc.exe` di `[Code]`
-Inno Setup 6 standar **tidak** mendukung section `[Services]`. Pada versi hardening produksi ini:
-- Section `[Services]` telah dihapus sepenuhnya dari `installer/arwan-diskless.iss`.
-- Pembuatan, konfigurasi dependensi, auto-start, dan recovery policy Windows Service ditangani oleh `sc.exe` melalui Pascal Script di section `[Code]`.
-- `build-windows.ps1` juga menolak build jika ditemukan kembali baris `[Services]` di `.iss`.
+## 1. Perbaikan v1.0.2 — Native Desktop GUI & Shortcut Jelas
+- Tidak ada lagi shortcut browser atau URL `http://localhost:8080`.
+- Seluruh shortcut Desktop dan Start Menu langsung membuka aplikasi `.exe` native GUI dengan icon `assets\arwandiskless.ico`.
+- Komunikasi GUI ke service menggunakan **Windows Named Pipe** (`\\.\pipe\arwandiskless-server`), bukan HTTP localhost.
+- Section `[Services]` tetap dihapus sepenuhnya; pembuatan/konfigurasi service memakai `sc.exe` di `[Code]`.
 
 ## 2. Mode Instalasi Terpisah (Server Side vs Client Side)
 | Aspek | Server Side | Client Side |
 | :--- | :--- | :--- |
-| Binary | `C:\Program Files\ArwanDiskless\Server\arwandiskless-server.exe` | `C:\Program Files\ArwanDiskless\Agent\arwandiskless-agent.exe` & `C:\ArwanImageMaker\arwandiskless-imagemaker.exe` |
+| Binary | `C:\Program Files\ArwanDiskless\Server\arwandiskless-server.exe` (dual-mode: `--service` & GUI) | `C:\Program Files\ArwanDiskless\Agent\arwandiskless-agent.exe`, `arwandiskless-client.exe`, & `C:\ArwanImageMaker\arwandiskless-imagemaker.exe` |
+| Desktop Shortcut | `Arwan Diskless Server` | `Arwan Image Maker` & `Arwan Diskless Client` |
+| Start Menu (`Arwan Diskless`) | `Arwan Diskless Server`, `Arwan Diskless Dashboard`, `Arwan Diskless Uninstall` | `Arwan Image Maker`, `Arwan Diskless Client`, `Arwan Diskless Uninstall` |
+| Auto-Launch (opsional) | Centang `Launch Arwan Diskless Server` di akhir install | Centang `Launch Arwan Image Maker` di akhir install |
 | Konfigurasi | `C:\ProgramData\ArwanDiskless\config.toml` | `C:\ProgramData\ArwanDiskless\agent.toml` |
-| Log (10 MB × 5) | `C:\ProgramData\ArwanDiskless\logs\server.log` | `C:\ProgramData\ArwanDiskless\logs\agent.log` |
-| Windows Service | `ArwanDisklessServer` (`--service`, `start= auto`) | `ArwanDisklessAgent` (`--service`, `start= auto`) |
-| Dependency | `Tcpip/Dhcp/LanmanWorkstation` | `Tcpip/Dhcp` |
-| Recovery Policy | Restart 3× jeda 5 detik, reset 86400 detik | Restart 3× jeda 5 detik, reset 86400 detik |
-| Firewall | Inbound & Outbound UDP 67/4011/69, TCP 3260/8080 | Tidak ada rule server |
-| Root CA | Otomatis impor `ArwanDiskless-RootCA.cer` jika ada | Otomatis impor `ArwanDiskless-RootCA.cer` jika ada |
+| Windows Service | `ArwanDisklessServer` (`--service`, `start= auto`, recovery 3×5s, `Tcpip/Dhcp/LanmanWorkstation`) | `ArwanDisklessAgent` (`--service`, `start= auto`, recovery 3×5s, `Tcpip/Dhcp`) |
+| Root CA | Otomatis impor `ArwanDiskless-RootCA.cer` jika tersedia | Otomatis impor `ArwanDiskless-RootCA.cer` jika tersedia |
 
 ## 3. Uninstall Aman
-Saat uninstall, `[UninstallRun]` menjalankan `sc.exe stop` & `sc.exe delete` untuk `ArwanDisklessServer` dan `ArwanDisklessAgent`, serta membersihkan seluruh rule firewall `ArwanDiskless *`.
+Saat uninstall:
+- Menghentikan dan menghapus service `ArwanDisklessServer` / `ArwanDisklessAgent` serta rule firewall.
+- Menghapus `C:\Program Files\ArwanDiskless\`, `C:\ArwanImageMaker\`, dan seluruh shortcut Desktop/Start Menu.
+- Menanyakan ke pengguna apakah konfigurasi & log di `C:\ProgramData\ArwanDiskless\` ikut dihapus.
+- **Root CA tidak pernah dihapus** agar binary lain tetap dipercaya.
 
 ## 4. Delayed Self-Uninstall Image Maker
-Image Maker dipasang terpisah di `C:\ArwanImageMaker\`. Setelah upload VHDX sukses, opsi `--self-uninstall` akan:
-1. Meminta konfirmasi pengguna (kecuali dengan flag `--yes`).
-2. Menghapus shortcut, registry uninstall key Image Maker, dan `imagemaker.toml` secara sinkron.
-3. Menjadwalkan `cmd /C "timeout /t 3 /nobreak >nul & rmdir /s /q \"C:\ArwanImageMaker\""`.
-4. **Tidak menyentuh** folder `Agent\`, `agent.toml`, `logs\`, service `ArwanDisklessAgent`, maupun Root CA.
+Image Maker dipasang terpisah di `C:\ArwanImageMaker\`. Setelah upload VHDX sukses (melalui GUI maupun `--self-uninstall --yes`):
+1. Menghapus shortcut Desktop/Start Menu Image Maker, registry uninstall key, dan `imagemaker.toml`.
+2. Menjadwalkan `cmd /C "timeout /t 3 /nobreak >nul & rmdir /s /q \"C:\ArwanImageMaker\""`.
+3. **Tidak menyentuh** `Agent\`, `arwandiskless-client.exe`, `agent.toml`, `logs\`, service `ArwanDisklessAgent`, maupun Root CA.

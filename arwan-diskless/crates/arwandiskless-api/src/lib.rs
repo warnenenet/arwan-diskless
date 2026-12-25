@@ -1,6 +1,12 @@
 // Copyright (c) 2025 Arwan Sihombing. All rights reserved.
 
-//! Axum REST API router for Arwan Diskless control plane, health-check, and iPXE boot endpoints.
+//! Axum REST API router and Windows Named Pipe IPC for Arwan Diskless control plane.
+
+pub mod pipe;
+pub use pipe::{
+    handle_pipe_line, handle_pipe_request, run_named_pipe_server, send_pipe_request, PipeRequest,
+    PipeResponse, PIPE_NAME,
+};
 
 use arwandiskless_cache::{validate_ram_guardrail, LockFreeCache};
 use arwandiskless_core::{

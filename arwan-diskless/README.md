@@ -1,78 +1,40 @@
-# Arwan Diskless — Full Diskless Gaming System (v1.0.1)
+# Arwan Diskless — Full Diskless Gaming System (v1.0.2, Native Desktop GUI)
 
 Copyright (c) 2025 Arwan Sihombing. All rights reserved.
 
-Sistem **full diskless gaming** native Rust untuk Windows (7/8/10/11 & Server 2016–2025) yang melayani hingga **500 client** Windows 11 (UEFI + Secure Boot + TPM 2.0 + HVCI) melalui PXE + iPXE HTTP + multi-LUN iSCSI, dengan:
+Sistem **full diskless gaming** native Rust (**17 crate, 4 binary `.exe`, tanpa browser, tanpa localhost, tanpa HTML manual**) untuk Windows 7/8/10/11 & Server 2016–2025:
 
-1. **`arwandiskless-server.exe`** — Windows Service server (DHCP, TFTP, iPXE, iSCSI, Cache Tier-1/Tier-2, Writeback, Driver Layer, Golden Image, Mount/Restore Point, Anti-Cheat Readiness, Path Redirection, Axum Admin API & `/api/health`)
-2. **`arwandiskless-agent.exe`** — Agent client (telemetri read-only Anti-Cheat Readiness, HWID, LUN mapping `D:/E:/S:`, NTFS Junction, seeding, registry `.reg` export/import & monitoring, TPM 2.0 maintenance)
-3. **`arwandiskless-imagemaker.exe`** — Tool capture & upload master image dengan **delayed self-uninstall** aman (`C:\ArwanImageMaker\` saja, tidak menyentuh Agent, konfigurasi, log, atau Root CA)
-4. **`ArwanDiskless-Setup.exe`** — Installer **Inno Setup 6** dengan pilihan **Server Side** atau **Client Side (Agent + Image Maker)** menggunakan `sc.exe` di `[Code]`
+1. **`arwandiskless-server.exe`** — Dual-mode: `--service` (Windows Service + Named Pipe `\\.\pipe\arwandiskless-server`) & tanpa argumen (**native desktop GUI `eframe/egui` + system tray icon**)
+2. **`arwandiskless-client.exe`** — Native desktop GUI status client (status Agent, IP server, MAC, HWID, Anti-Cheat Readiness lokal, buka folder log, jalankan Image Maker)
+3. **`arwandiskless-agent.exe`** — Background Windows Service client (`--service`)
+4. **`arwandiskless-imagemaker.exe`** — Native desktop GUI capture/upload + **delayed self-uninstall** aman (`C:\ArwanImageMaker\` saja)
+5. **`ArwanDiskless-Setup.exe`** — Installer **Inno Setup 6** dengan shortcut **Desktop + Start Menu** ber-icon `assets\arwandiskless.ico` dan opsi auto-launch GUI
 
-> **Catatan Encoding v1.0.1**: Seluruh 7 skrip `.ps1` dikirim dalam format **UTF-8 dengan BOM (`EF BB BF`)** dan string pure ASCII agar bebas error parse di Windows PowerShell 5.1.
+> **Catatan v1.0.2**: Semua 7 skrip `.ps1` tetap berformat **UTF-8 dengan BOM (`EF BB BF`)** dan pure ASCII agar bebas error parse di Windows PowerShell 5.1.
 
 ## Build Native `.exe` & Installer di Windows
 
 ```powershell
-# Build semua binary (static CRT +crt-static, otomatis deteksi VS 2022 / VS 18 Community):
-.\build-windows.ps1 -TargetProfile win10-11-x64
-
-# Build + sign + compile Inno Setup installer -> dist\ArwanDiskless-v1.0.1-win10-11-x64.zip:
+# Build + sign semua 4 binary + compile installer -> dist\ArwanDiskless-v1.0.2-win10-11-x64.zip:
 .\build-windows.ps1 -TargetProfile win10-11-x64 -BuildInstaller -RequireSigning -CertPath ".\signing\certs\ArwanDiskless-CodeSign.pfx" -CertPassword "PasswordKuat!" -RunVirusTotalNotice
 
 # Build tanpa signing (uji internal):
 .\build-windows.ps1 -TargetProfile win10-11-x64 -BuildInstaller
-
-# Target legacy Windows 7 / 8 / 8.1 (butuh nightly + rust-src):
-.\build-windows.ps1 -TargetProfile win7-8-x64
 ```
 
-## Struktur Workspace (16 Crate, 11 Dokumen)
+## Struktur Workspace (17 Crate, 11 Dokumen)
+- `assets/arwandiskless.ico` — Icon aplikasi multi-ukuran (16/32/48/256 px)
+- `crates/arwandiskless-core`, `cache`, `writeback`, `iscsi`, `dhcp`, `tftp`, `ipxe`, `driver`, `image`, `redirect`, `anticheat`, `mount`
+- `crates/arwandiskless-api` — Named Pipe IPC (`\\.\pipe\arwandiskless-server`) + optional Axum REST API
+- `crates/arwandiskless-service` — `arwandiskless-server.exe` (service + native GUI + tray)
+- `crates/arwandiskless-client-gui` — `arwandiskless-client.exe` (native GUI)
+- `crates/arwandiskless-agent` — `arwandiskless-agent.exe` (service)
+- `crates/arwandiskless-imagemaker` — `arwandiskless-imagemaker.exe` (native GUI + self-uninstall)
+- `docs/` — 11 dokumen panduan produksi
+- `installer/arwan-diskless.iss` — Inno Setup 6 Server/Client installer (`v1.0.2`)
+- `signing/`, `scripts/`, `build-windows.ps1`
 
-```text
-arwan-diskless/
-├── Cargo.toml                      # Workspace v1.0.1 (16 crate)
-├── .cargo/config.toml              # Static CRT lintas versi Windows
-├── config.toml                     # Konfigurasi server (v1.0.1)
-├── config/agent.toml               # Konfigurasi agent client (v1.0.1)
-├── build-windows.ps1               # Build fail-fast + VS 18 + Sign + Inno Setup (UTF-8 BOM)
-├── installer/
-│   └── arwan-diskless.iss          # Inno Setup 6 Server/Client installer (v1.0.1)
-├── signing/                        # Self-signed Root CA + SignPath OSS + panduan
-├── scripts/                        # Windows Service & TPM 2.0 scripts (UTF-8 BOM)
-├── docs/                           # 11 dokumen panduan produksi
-│   ├── ANTICHEAT_READINESS.md
-│   ├── ARCHITECTURE.md
-│   ├── BUILD_PIPELINE.md
-│   ├── CACHE_GUIDE.md
-│   ├── DRIVER_PNP_GUIDE.md
-│   ├── HEALTH_CHECK.md
-│   ├── IMAGE_MOUNT_RESTORE_POINT.md
-│   ├── INSTALLER_GUIDE.md
-│   ├── NETWORK_TUNING.md
-│   ├── PRODUCTION_CHECKLIST.md
-│   └── TROUBLESHOOTING.md
-└── crates/
-    ├── arwandiskless-core/
-    ├── arwandiskless-cache/        # Guardrail 75% (GuardrailEvaluation::is_ok) + Tier-2 SSD
-    ├── arwandiskless-writeback/
-    ├── arwandiskless-iscsi/
-    ├── arwandiskless-dhcp/
-    ├── arwandiskless-tftp/
-    ├── arwandiskless-ipxe/
-    ├── arwandiskless-driver/       # WHQL/HVCI approval & MS Update Catalog
-    ├── arwandiskless-image/
-    ├── arwandiskless-redirect/     # NTFS Junction 3-layer + Registry + Auto-Detect game
-    ├── arwandiskless-anticheat/    # Read-only TPM/Secure Boot/VBS/HVCI/IOMMU telemetry
-    ├── arwandiskless-mount/        # Mount Image M: & Restore Point Merge dengan lock
-    ├── arwandiskless-api/          # Axum REST API & /api/health
-    ├── arwandiskless-service/      # arwandiskless-server.exe
-    ├── arwandiskless-agent/        # arwandiskless-agent.exe
-    └── arwandiskless-imagemaker/   # arwandiskless-imagemaker.exe (self-uninstall aman)
-```
-
-## Menjalankan Unit Test & Verifikasi di Windows
-
+## Unit Test di Windows
 ```powershell
 cargo check --release --workspace
 cargo test --workspace

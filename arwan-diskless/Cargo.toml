@@ -18,13 +18,14 @@ members = [
     "crates/arwandiskless-api",
     "crates/arwandiskless-service",
     "crates/arwandiskless-agent",
+    "crates/arwandiskless-client-gui",
     "crates/arwandiskless-imagemaker",
 ]
 
 [workspace.package]
-version = "1.0.1"
+version = "1.0.2"
 edition = "2021"
-rust-version = "1.75"
+rust-version = "1.80"
 license = "LicenseRef-Proprietary"
 authors = ["Arwan Sihombing"]
 
@@ -53,6 +54,8 @@ windows-service = "0.7"
 rust-embed = "8.5"
 winreg = "0.52"
 winres = "0.1"
+eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts"] }
+tray-icon = "0.19"
 
 [workspace.dependencies.windows]
 version = "0.58"
